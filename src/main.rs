@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 fn usage() -> String {
     format!(
-        "{NAME}\n\n  --config-dir <dir>  keep the launcher's config and logs here\n  --data-dir <dir>    use this as LARP's data folder instead of ~/.local/share/larp\n  --page <name>       open on play, settings, options or install"
+        "{NAME}\n\n  --config-dir <dir>  keep the launcher's config and logs here\n  --data-dir <dir>    use this as LARP's data folder instead of ~/.local/share/larp\n  --page <name>       open on play, settings, options or install\n  --prompts <mode>    show the hints for pad or keyboard, and ignore the pad (for screenshots)"
     )
 }
 
@@ -23,6 +23,13 @@ fn main() -> anyhow::Result<()> {
         match arg.to_str() {
             Some("--config-dir") => options.config_dir = Some(value()?),
             Some("--data-dir") => options.data_dir = Some(std::path::absolute(value()?)?),
+            Some("--prompts") => {
+                options.prompts = Some(match value()?.to_str() {
+                    Some("pad") => app::pad::Mode::Pad,
+                    Some("keyboard") => app::pad::Mode::Keyboard,
+                    _ => anyhow::bail!("--prompts is pad or keyboard"),
+                })
+            }
             Some("--page") => options.page = value()?.to_string_lossy().into_owned(),
             Some("-h" | "--help") => {
                 println!("{}", usage());

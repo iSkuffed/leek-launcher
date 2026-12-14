@@ -2,14 +2,18 @@
 //! work. The pages themselves are in `app/`.
 
 pub mod chrome;
+mod glyphs;
 mod haze;
 mod install;
 mod options;
+pub mod pad;
 mod play;
 mod settings;
 mod updates;
 
 use crate::style::{self, Control, Event};
+use glyphs::Prompt;
+use pad::{Mode, Nav, Pad};
 use eframe::egui::{
     self, Align, Align2, Frame, Key, Layout, Margin, Modifiers, Rect, RichText, Sense, pos2, vec2,
 };
@@ -34,6 +38,8 @@ pub struct Options {
     pub config_dir: Option<PathBuf>,
     pub data_dir: Option<PathBuf>,
     pub page: String,
+    /// Dev flag: show this mode's hints and ignore the pad.
+    pub prompts: Option<Mode>,
 }
 
 pub struct Paths {
@@ -131,6 +137,7 @@ pub struct App {
     logo: egui::TextureHandle,
     game_logo: egui::TextureHandle,
     chrome: chrome::Chrome,
+    pad: Pad,
     job: Option<Job>,
     dialog_open: bool,
     sender: mpsc::Sender<Done>,
@@ -191,6 +198,7 @@ impl App {
             logo: style::logo(&cc.egui_ctx),
             game_logo: style::game_logo(&cc.egui_ctx),
             chrome: chrome::Chrome::default(),
+            pad: Pad::new(&cc.egui_ctx, options.prompts),
             job: None,
             dialog_open: false,
             sender,
@@ -312,55 +320,107 @@ impl App {
         }
     }
 
-    fn keys(&mut self, ctx: &egui::Context) {
+    /// The keyboard as actions; true when a key or the mouse was used at all.
+    fn keys(ctx: &egui::Context) -> (Vec<Nav>, bool) {
+        let used = ctx.input(|i| {
+            i.events.iter().any(|e| {
+                matches!(
+                    e,
+                    egui::Event::Key { pressed: true, .. }
+                        | egui::Event::PointerMoved(_)
+                        | egui::Event::PointerButton { pressed: true, .. }
+                )
+            })
+        });
         let pressed = |key| ctx.input_mut(|i| i.consume_key(Modifiers::NONE, key));
+        let mut navs = Vec::new();
         for (n, key) in [Key::Num1, Key::Num2, Key::Num3, Key::Num4]
             .into_iter()
             .enumerate()
         {
             if pressed(key) {
-                self.go(PAGES[n].0);
+                navs.push(Nav::Page(n));
             }
         }
-        if self.page == Page::Play {
-            if pressed(Key::Enter) {
-                self.play_or_set_up();
+        for (keys, nav) in [
+            (&[Key::Q, Key::PageUp][..], Nav::TabPrev),
+            (&[Key::E, Key::PageDown], Nav::TabNext),
+            (&[Key::ArrowUp], Nav::Up),
+            (&[Key::ArrowDown], Nav::Down),
+            (&[Key::ArrowLeft], Nav::Left),
+            (&[Key::ArrowRight], Nav::Right),
+            (&[Key::Enter], Nav::Select),
+        ] {
+            // every key is consumed, so no `any`
+            let mut on = false;
+            for key in keys {
+                on |= pressed(*key);
             }
-            return;
+            if on {
+                navs.push(nav);
+            }
         }
-        if pressed(Key::Q) || pressed(Key::PageUp) {
-            self.turn_tab(-1);
+        (navs, used)
+    }
+
+    /// What keyboard and pad share: the same action does the same thing.
+    fn navigate(&mut self, nav: Nav) {
+        match nav {
+            Nav::Page(n) => self.go(PAGES[n].0),
+            Nav::PagePrev | Nav::PageNext => {
+                let at = PAGES.iter().position(|p| p.0 == self.page).unwrap_or(0);
+                let by = if nav == Nav::PagePrev { PAGES.len() - 1 } else { 1 };
+                self.go(PAGES[(at + by) % PAGES.len()].0);
+            }
+            Nav::Back => {
+                if self.page != Page::Play {
+                    self.go(Page::Play);
+                }
+            }
+            Nav::Select if self.page == Page::Play => self.play_or_set_up(),
+            _ if self.page == Page::Play => {}
+            Nav::TabPrev => self.turn_tab(-1),
+            Nav::TabNext => self.turn_tab(1),
+            Nav::Up | Nav::Down | Nav::Left | Nav::Right | Nav::Select => self.in_rows(nav),
         }
-        if pressed(Key::E) || pressed(Key::PageDown) {
-            self.turn_tab(1);
-        }
+    }
+
+    /// Moving through the rows, and changing the selected one.
+    fn in_rows(&mut self, nav: Nav) {
         let rows = self.rows();
         let Some(last) = rows.len().checked_sub(1) else {
             return;
         };
         self.selected = self.selected.min(last);
-        if pressed(Key::ArrowUp) {
-            self.selected = self.selected.checked_sub(1).unwrap_or(last);
-            self.scroll_to_selected = true;
-        }
-        if pressed(Key::ArrowDown) {
-            self.selected = if self.selected == last {
-                0
-            } else {
-                self.selected + 1
-            };
-            self.scroll_to_selected = true;
-        }
-        let event = if pressed(Key::ArrowLeft) {
-            Event::Step(-1)
-        } else if pressed(Key::ArrowRight) {
-            Event::Step(1)
-        } else if pressed(Key::Enter) {
-            Event::Activate
-        } else {
-            return;
+        let event = match nav {
+            Nav::Up => {
+                self.selected = self.selected.checked_sub(1).unwrap_or(last);
+                self.scroll_to_selected = true;
+                return;
+            }
+            Nav::Down => {
+                self.selected = if self.selected == last { 0 } else { self.selected + 1 };
+                self.scroll_to_selected = true;
+                return;
+            }
+            Nav::Left => Event::Step(-1),
+            Nav::Right => Event::Step(1),
+            _ => Event::Activate,
         };
         self.apply(&rows[self.selected].action, event);
+    }
+
+    /// Keyboard and pad input for this frame.
+    fn input(&mut self, ctx: &egui::Context) {
+        let (mut navs, used_keyboard) = Self::keys(ctx);
+        if used_keyboard {
+            self.pad.used_keyboard();
+        }
+        let (focused, now) = ctx.input(|i| (i.focused, i.time));
+        navs.extend(self.pad.poll(focused, self.game_running(), now));
+        for nav in navs {
+            self.navigate(nav);
+        }
     }
 
     fn sidebar(&mut self, ui: &mut egui::Ui) {
@@ -487,25 +547,31 @@ impl App {
     }
 
     fn footer(&mut self, ui: &mut egui::Ui) {
+        let mode = self.pad.mode();
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let hint = |ui: &mut egui::Ui, keys: &[&str], text: &str| {
+            let hint = |ui: &mut egui::Ui, prompt: Prompt, text: &str| {
+                let chips = prompt.chips(mode);
+                if chips.is_empty() {
+                    return;
+                }
                 ui.label(RichText::new(text).font(style::head(18.0)));
-                for key in keys.iter().rev() {
-                    style::key(ui, key);
+                for chip in chips.iter().rev() {
+                    glyphs::chip(ui, *chip);
                 }
                 ui.add_space(14.0);
             };
             if self.page == Page::Play {
-                hint(ui, &["Enter"], "PLAY");
+                hint(ui, Prompt::Play, "PLAY");
             } else {
-                hint(ui, &["Enter"], "SELECT");
+                hint(ui, Prompt::Select, "SELECT");
+                hint(ui, Prompt::Back, "BACK");
                 if self.tab_names().len() > 1 {
-                    hint(ui, &["Q", "E"], "TAB");
+                    hint(ui, Prompt::Tabs, "TAB");
                 }
-                hint(ui, &["⏴", "⏵"], "CHANGE");
-                hint(ui, &["⏶", "⏷"], "MOVE");
+                hint(ui, Prompt::Change, "CHANGE");
+                hint(ui, Prompt::Move, "MOVE");
             }
-            hint(ui, &["1-4"], "PAGE");
+            hint(ui, Prompt::Page, "PAGE");
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 ui.add(
                     egui::Label::new(
@@ -525,40 +591,49 @@ impl App {
         ui.label(RichText::new(title.to_uppercase()).font(style::head(52.0)));
         let tabs = self.tab_names();
         if tabs.len() > 1 {
-            ui.horizontal(|ui| {
-                if style::key(ui, "LB  Q").clicked() {
-                    self.turn_tab(-1);
-                }
-                for (n, name) in tabs.iter().enumerate() {
-                    ui.add_space(10.0);
-                    let on = n == self.tab;
-                    let color = if on { style::TEXT } else { style::DIM };
-                    let tab = ui.add(
-                        egui::Label::new(
-                            RichText::new(name.to_uppercase())
-                                .font(style::head(26.0))
-                                .color(color),
-                        )
-                        .sense(Sense::click()),
-                    );
-                    if on {
-                        let y = tab.rect.bottom() + 2.0;
-                        ui.painter().hline(
-                            tab.rect.x_range(),
-                            y,
-                            egui::Stroke::new(3.0_f32, style::TEXT),
+            let mode = self.pad.mode();
+            // the row is as tall as the tab labels, so the chips centre on them
+            ui.scope(|ui| {
+                ui.spacing_mut().interact_size.y = 34.0;
+                ui.horizontal(|ui| {
+                    for &chip in Prompt::TabPrev.chips(mode) {
+                        if glyphs::chip(ui, chip).clicked() {
+                            self.turn_tab(-1);
+                        }
+                    }
+                    for (n, name) in tabs.iter().enumerate() {
+                        ui.add_space(10.0);
+                        let on = n == self.tab;
+                        let color = if on { style::TEXT } else { style::DIM };
+                        let tab = ui.add(
+                            egui::Label::new(
+                                RichText::new(name.to_uppercase())
+                                    .font(style::head(26.0))
+                                    .color(color),
+                            )
+                            .sense(Sense::click()),
                         );
+                        if on {
+                            let y = tab.rect.bottom() + 2.0;
+                            ui.painter().hline(
+                                tab.rect.x_range(),
+                                y,
+                                egui::Stroke::new(3.0_f32, style::TEXT),
+                            );
+                        }
+                        if tab.clicked() {
+                            self.tab = n;
+                            self.selected = 0;
+                            self.scroll_to_selected = true;
+                        }
                     }
-                    if tab.clicked() {
-                        self.tab = n;
-                        self.selected = 0;
-                        self.scroll_to_selected = true;
+                    ui.add_space(10.0);
+                    for &chip in Prompt::TabNext.chips(mode) {
+                        if glyphs::chip(ui, chip).clicked() {
+                            self.turn_tab(1);
+                        }
                     }
-                }
-                ui.add_space(10.0);
-                if style::key(ui, "E  RB").clicked() {
-                    self.turn_tab(1);
-                }
+                });
             });
         }
         ui.add_space(12.0);
@@ -640,12 +715,16 @@ fn detail(ui: &mut egui::Ui, row: &MenuRow) {
 }
 
 impl eframe::App for App {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        chrome::release_after_grab(ctx, raw_input);
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.receive();
         self.poll_updates();
         self.watch();
         self.settings.refresh(&self.data_home);
-        self.keys(ctx);
+        self.input(ctx);
 
         egui::SidePanel::left("pages")
             .exact_width(236.0)
@@ -654,7 +733,7 @@ impl eframe::App for App {
             .frame(Frame::NONE)
             .show(ctx, |ui| self.sidebar(ui));
         let sky = ctx.available_rect();
-        let animating = haze::Haze::animating(ctx, self.game_running());
+        let animating = haze::Haze::animating(ctx);
         self.haze.paint(
             &ctx.layer_painter(egui::LayerId::background()),
             sky,
@@ -691,6 +770,9 @@ impl eframe::App for App {
         let mut wait = if self.job.is_some() { 100 } else { 1000 };
         if animating {
             wait = wait.min(haze::Haze::frame_time().as_millis() as u64);
+        }
+        if self.pad.holding() {
+            wait = wait.min(30);
         }
         ctx.request_repaint_after(Duration::from_millis(wait));
     }

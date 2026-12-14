@@ -22,6 +22,7 @@ sha2 = "0.11"
 toml = "1"
 ureq = "3"
 zip = { version = "9.3.0", default-features = false, features = ["deflate"] }
+gilrs = "0.11.2"
 
 [features]
 # renders one frame to $EFRAME_SCREENSHOT_TO and exits
