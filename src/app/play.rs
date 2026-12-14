@@ -175,7 +175,8 @@ impl App {
             });
             ui.add_space(24.0);
             ui.vertical(|ui| {
-                ui.add_space(20.0);
+                // below the window buttons
+                ui.add_space(40.0);
                 self.card(ui);
             });
         });

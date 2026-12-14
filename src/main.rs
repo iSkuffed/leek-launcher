@@ -44,7 +44,10 @@ fn main() -> anyhow::Result<()> {
     let native = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 800.0])
-            .with_min_inner_size([980.0, 620.0])
+            .with_min_inner_size(app::chrome::MIN_SIZE)
+            .with_decorations(false)
+            .with_maximize_button(false)
+            .with_icon(app::chrome::icon())
             .with_app_id(ID),
         renderer: eframe::Renderer::Glow,
         ..Default::default()

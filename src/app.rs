@@ -1,6 +1,7 @@
 //! The window: the sidebar, the page frame, keyboard moves and background
 //! work. The pages themselves are in `app/`.
 
+pub mod chrome;
 mod install;
 mod options;
 mod play;
@@ -127,6 +128,7 @@ pub struct App {
     backdrop: egui::TextureHandle,
     logo: egui::TextureHandle,
     game_logo: egui::TextureHandle,
+    chrome: chrome::Chrome,
     job: Option<Job>,
     dialog_open: bool,
     sender: mpsc::Sender<Done>,
@@ -185,6 +187,7 @@ impl App {
             backdrop: style::backdrop(&cc.egui_ctx),
             logo: style::logo(&cc.egui_ctx),
             game_logo: style::game_logo(&cc.egui_ctx),
+            chrome: chrome::Chrome::default(),
             job: None,
             dialog_open: false,
             sender,
@@ -368,6 +371,11 @@ impl App {
         let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         painter.image(self.logo.id(), at, whole, egui::Color32::WHITE);
         let mut y = at.bottom() + 34.0;
+        chrome::drag_handle(
+            ui,
+            Rect::from_min_max(area.min, pos2(area.right(), y)),
+            "sidebar-drag",
+        );
         for (page, icon, label) in PAGES {
             let rect = Rect::from_min_size(pos2(area.left(), y), vec2(area.width(), 46.0));
             let response = ui.interact(rect, ui.id().with(label), Sense::click());
@@ -660,6 +668,9 @@ impl eframe::App for App {
                 bottom: 0,
             }))
             .show(ctx, |ui| {
+                let top = ui.max_rect().with_min_y(0.0).with_max_y(chrome::BAR);
+                // the buttons sit at the right end of this strip
+                chrome::drag_handle(ui, top, "bar-drag");
                 if self.page == Page::Play {
                     self.front(ui);
                 } else {
@@ -667,6 +678,8 @@ impl eframe::App for App {
                     self.menu(ui);
                 }
             });
+
+        self.chrome.show(ctx);
 
         // the download's percentage, the game's exit and a settings.ini changed by the game
         self.update_notice(ctx);
