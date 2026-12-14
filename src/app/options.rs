@@ -71,10 +71,44 @@ fn reset_override(launch: &mut Vars, custom: &mut Vars, var: &str) {
     custom.remove(var);
 }
 
+fn option_value_label(option: &LaunchOption, value: &str) -> String {
+    if option.values.len() == 2 && option.values.contains(&"0") && option.values.contains(&"1") {
+        return match value {
+            "0" => "No".to_owned(),
+            "1" => "Yes".to_owned(),
+            _ => shown(value),
+        };
+    }
+    if value.eq_ignore_ascii_case("err") {
+        "Error".to_owned()
+    } else {
+        shown(value)
+    }
+}
+
 /// Whether a launch option's row is left out: the frame generator means
 /// nothing while frame generation is off.
 fn is_hidden(var: &str, generation: Option<&str>) -> bool {
     var == "LARP_FRAME_GENERATOR" && generation.is_some_and(|g| g.eq_ignore_ascii_case("off"))
+}
+
+fn video_option_group(var: &str) -> Option<&'static str> {
+    match var {
+        "LARP_FRAME_GENERATION"
+        | "LARP_FRAME_GENERATOR"
+        | "LARP_UPSCALER"
+        | "LARP_UPSCALER_SCALE"
+        | "LARP_DLSS_PRESET"
+        | "LARP_REFLEX"
+        | "LARP_FRAME_RATE"
+        | "LARP_TEXTURE_DETAIL"
+        | "LARP_DISPLAY_MODE"
+        | "LARP_LINUX_GPU" => Some("Video"),
+        "LARP_PRELOAD_THREADS" | "LARP_PIPELINE_HOLD_PRIORITY" | "LARP_PIPELINE_BLOBS" => {
+            Some("Graphics cache")
+        }
+        _ => None,
+    }
 }
 
 impl App {
@@ -99,16 +133,107 @@ impl App {
         }
     }
 
+    fn option_value_text(
+        option: &LaunchOption,
+        chosen: Option<&String>,
+        fallback: &Option<(String, env::Source)>,
+    ) -> String {
+        let value = chosen
+            .map(String::as_str)
+            .or_else(|| fallback.as_ref().map(|(value, _)| value.as_str()));
+        value.map_or_else(|| "Default".to_owned(), |value| option_value_label(option, value))
+    }
+
     /// The row's side note: what the launcher passes by default.
-    fn source_note(&self, var: &str, fallback: &Option<(String, env::Source)>) -> String {
-        match (self.set_here(var), fallback) {
-            (Some(_), Some((value, _))) => {
-                format!("Set in Leek Launcher. Default: {}.", shown(value))
-            }
-            (Some(_), None) => "Set in Leek Launcher. Default: Game decides.".to_owned(),
-            (None, Some((value, _))) => format!("Default: {}.", shown(value)),
-            (None, None) => "Default: Game decides.".to_owned(),
+    fn source_note(fallback: &Option<(String, env::Source)>) -> String {
+        match fallback {
+            Some((value, _)) => format!("Default: {}.", shown(value)),
+            None => "Default: Game decides.".to_owned(),
         }
+    }
+
+    fn option_source_note(option: &LaunchOption, fallback: &Option<(String, env::Source)>) -> String {
+        match fallback {
+            Some((value, _)) => format!("Default: {}.", option_value_label(option, value)),
+            None => "Default: Game decides.".to_owned(),
+        }
+    }
+
+    fn launch_option_row(&self, n: usize, option: &LaunchOption) -> MenuRow {
+        let chosen = self.set_here(option.env);
+        let fallback = self.without_launcher(option.env);
+        let text = Self::option_value_text(option, chosen, &fallback);
+        let (action, control) = if option.values.is_empty() {
+            (
+                Action::Var(option.env.to_owned()),
+                Control::Button {
+                    value: text,
+                    action: "EDIT".to_owned(),
+                },
+            )
+        } else if is_amount(option) {
+            let values: Vec<String> = option
+                .values
+                .iter()
+                .map(|value| (*value).to_owned())
+                .collect();
+            let axis = slider_axis(&values);
+            let effective = chosen
+                .cloned()
+                .or_else(|| fallback.as_ref().map(|(value, _)| value.clone()));
+            let index = slider_index(&axis, effective.as_deref());
+            let empty = index.is_some_and(|i| empty_slider_value(&axis[i]));
+            (
+                Action::Launch(n),
+                Control::Slider {
+                    index,
+                    len: axis.len(),
+                    empty,
+                    text,
+                },
+            )
+        } else {
+            (Action::Launch(n), Control::Pick(text))
+        };
+        MenuRow {
+            action,
+            label: option.label.to_owned(),
+            control,
+            about: option.about.to_owned(),
+            warning: None,
+            flag: false,
+            footnote: format!(
+                "{}\nApplies on next launch.\nVariable: {}",
+                Self::option_source_note(option, &fallback),
+                option.env
+            ),
+            can_reset: self.set_here(option.env).is_some(),
+            group: None,
+        }
+    }
+
+    pub(super) fn video_option_rows(&self) -> Vec<MenuRow> {
+        let entry = self.config.entry();
+        let generation = env::effective(
+            "LARP_FRAME_GENERATION",
+            &entry.launch,
+            &self.linux_env,
+            &self.data_home,
+        );
+        let hidden = generation.as_ref().map(|(value, _)| value.as_str());
+        LAUNCH_OPTIONS
+            .iter()
+            .enumerate()
+            .filter_map(|(n, option)| {
+                let group = video_option_group(option.env)?;
+                if self.settings.has_env(option.env) || is_hidden(option.env, hidden) {
+                    return None;
+                }
+                let mut row = self.launch_option_row(n, option);
+                row.group = (group != "Video").then(|| group.to_owned());
+                Some(row)
+            })
+            .collect()
     }
 
     pub(super) fn option_rows(&self) -> Vec<MenuRow> {
@@ -122,6 +247,7 @@ impl App {
             flag: false,
             footnote,
             can_reset: off,
+            group: None,
         };
         let mut gamemode = toggle(
             Action::GameMode,
@@ -154,61 +280,15 @@ impl App {
             LAUNCH_OPTIONS
                 .iter()
                 .enumerate()
-                .filter(|(_, o)| !is_hidden(o.env, hidden))
-                .map(|(n, option)| {
-                    let chosen = self.set_here(option.env);
-                    let fallback = self.without_launcher(option.env);
-                    let text = Self::value_text(chosen, &fallback);
-                    let (action, control) = if option.values.is_empty() {
-                        (
-                            Action::Var(option.env.to_owned()),
-                            Control::Button {
-                                value: text,
-                                action: "EDIT".to_owned(),
-                            },
-                        )
-                    } else if is_amount(option) {
-                        let values: Vec<String> = option
-                            .values
-                            .iter()
-                            .map(|value| (*value).to_owned())
-                            .collect();
-                        let axis = slider_axis(&values);
-                        let effective = chosen
-                            .cloned()
-                            .or_else(|| fallback.as_ref().map(|(value, _)| value.clone()));
-                        let index = slider_index(&axis, effective.as_deref());
-                        let empty = index.is_some_and(|i| empty_slider_value(&axis[i]));
-                        (
-                            Action::Launch(n),
-                            Control::Slider {
-                                index,
-                                len: axis.len(),
-                                empty,
-                                text,
-                            },
-                        )
-                    } else {
-                        (Action::Launch(n), Control::Pick(text))
-                    };
-                    MenuRow {
-                        action,
-                        label: option.label.to_owned(),
-                        control,
-                        about: option.about.to_owned(),
-                        warning: None,
-                        flag: false,
-                        footnote: format!(
-                            "{}\nApplies on next launch.\nVariable: {}",
-                            self.source_note(option.env, &fallback),
-                            option.env
-                        ),
-                        can_reset: self.set_here(option.env).is_some(),
-                    }
-                }),
+                .filter(|(_, o)| {
+                    !is_hidden(o.env, hidden)
+                        && !self.settings.has_env(o.env)
+                        && video_option_group(o.env).is_none()
+                })
+                .map(|(n, option)| self.launch_option_row(n, option)),
         );
         // Environment variables that have no row of their own
-        rows.extend(env::extra_names(&self.linux_env).into_iter().map(|name| {
+        rows.extend(env::extra_names(&self.linux_env).into_iter().filter(|name| !self.settings.has_env(name)).map(|name| {
             let fallback = self.without_launcher(name);
             MenuRow {
                 action: Action::Var(name.to_owned()),
@@ -220,8 +300,9 @@ impl App {
                 about: "A saved launch option. Change it here and the launcher passes your value to the game.".to_owned(),
                 warning: None,
                 flag: false,
-                footnote: format!("{}\nApplies on next launch.", self.source_note(name, &fallback)),
+                footnote: format!("{}\nApplies on next launch.", Self::source_note(&fallback)),
                 can_reset: self.set_here(name).is_some(),
+                group: None,
             }
         }));
         let custom = &entry.custom;
@@ -238,6 +319,7 @@ impl App {
             flag: false,
             footnote: format!("Applies on next launch.\n{}", list.join("\n")),
             can_reset: false,
+            group: None,
         });
         rows
     }
@@ -493,9 +575,10 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::{
-        empty_slider_value, is_amount, is_hidden, reset_override, slider_axis, slider_index,
-        slider_number, step_axis, step_effective,
+        empty_slider_value, is_amount, is_hidden, option_value_label, reset_override, slider_axis,
+        slider_index, slider_number, step_axis, step_effective, video_option_group,
     };
+    use launcher::runtime::larp::env::LAUNCH_OPTIONS;
     use launcher::runtime::Vars;
 
     #[test]
@@ -554,6 +637,37 @@ mod tests {
         reset_override(&mut launch, &mut custom, "LARP_FRAME_RATE");
         assert!(!launch.contains_key("LARP_FRAME_RATE"));
         assert!(!custom.contains_key("LARP_FRAME_RATE"));
+    }
+
+    #[test]
+    fn boolean_values_and_error_levels_use_plain_labels() {
+        let binary = LAUNCH_OPTIONS
+            .iter()
+            .find(|option| option.env == "PROTON_ENABLE_NVAPI")
+            .unwrap();
+        assert_eq!(option_value_label(binary, "1"), "Yes");
+        assert_eq!(option_value_label(binary, "0"), "No");
+        assert_eq!(binary.values, ["0", "1"]);
+
+        let debug = LAUNCH_OPTIONS
+            .iter()
+            .find(|option| option.env == "VKD3D_DEBUG")
+            .unwrap();
+        assert_eq!(option_value_label(debug, "err"), "Error");
+
+        let texture = LAUNCH_OPTIONS
+            .iter()
+            .find(|option| option.env == "LARP_TEXTURE_DETAIL")
+            .unwrap();
+        assert_eq!(option_value_label(texture, "1"), "1");
+    }
+
+    #[test]
+    fn visual_launch_options_belong_to_video_or_graphics_cache() {
+        assert_eq!(video_option_group("LARP_DLSS_PRESET"), Some("Video"));
+        assert_eq!(video_option_group("LARP_DISPLAY_MODE"), Some("Video"));
+        assert_eq!(video_option_group("LARP_PIPELINE_BLOBS"), Some("Graphics cache"));
+        assert_eq!(video_option_group("PROTON_ENABLE_NVAPI"), None);
     }
 
     #[test]

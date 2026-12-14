@@ -1,4 +1,4 @@
-//! Game Settings: LARP's settings file, one tab for each of its sections.
+//! Game Settings: LARP's video controls, grouped by how they affect the picture.
 
 use super::{Action, App, MenuRow, PickFor, short};
 use crate::style::{Control, Event, shown};
@@ -19,7 +19,6 @@ pub(super) struct Settings {
     problem: Option<String>,
     looked: Option<Instant>,
 }
-
 impl Settings {
     /// Reads the file again when it changed, looking once a second.
     pub(super) fn refresh(&mut self, data_home: &Path) {
@@ -63,12 +62,11 @@ impl Settings {
 
     /// The sections that have keys.
     pub(super) fn tabs(&self) -> Vec<String> {
-        self.doc
-            .sections
-            .iter()
-            .filter(|s| self.doc.items.iter().any(|i| i.section == s.name))
-            .map(|s| s.name.clone())
-            .collect()
+        vec!["Video".to_owned()]
+    }
+
+    pub(super) fn has_env(&self, var: &str) -> bool {
+        self.doc.items.iter().any(|item| item.env.as_deref() == Some(var))
     }
 }
 
@@ -136,9 +134,86 @@ fn documented_default(key: &str) -> Option<&'static str> {
     }
 }
 
+fn group(section: &str) -> Option<&'static str> {
+    match section {
+        "picture" => None,
+        "untested" => Some("Untested"),
+        "layer" => Some("Graphics cache"),
+        _ => Some("Other"),
+    }
+}
+
+fn hidden_setting(key: &str, generation: Option<&str>) -> bool {
+    key == "frame_generator" && generation.is_some_and(|value| value.eq_ignore_ascii_case("off"))
+}
+
+fn setting_value_from_env(key: &str, value: &str) -> Option<&'static str> {
+    match (key, value) {
+        ("texture_detail", "0") => Some("full"),
+        ("texture_detail", "1") => Some("1 level down"),
+        ("texture_detail", "2") => Some("2 levels down"),
+        _ => None,
+    }
+}
+
+fn env_value_from_setting(key: &str, value: &str) -> String {
+    match (key, value) {
+        ("texture_detail", "full") => "0".to_owned(),
+        ("texture_detail", "1 level down") => "1".to_owned(),
+        ("texture_detail", "2 levels down") => "2".to_owned(),
+        _ => value.to_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{documented_default, slider_axis, step_slider, unknown_default_step};
+    use super::{
+        Settings, documented_default, env_value_from_setting, group, setting_value_from_env,
+        hidden_setting, slider_axis, step_slider, unknown_default_step,
+    };
+
+    const FIXTURE: &[u8] = include_bytes!("../../tests/fixtures/settings.ini");
+
+    #[test]
+    fn video_contains_the_advanced_and_graphics_cache_sections() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.tabs(), ["Video"]);
+        settings.doc = launcher::runtime::larp::ini::parse(FIXTURE).unwrap();
+        assert_eq!(settings.tabs(), ["Video"]);
+        assert_eq!(group("picture"), None);
+        assert_eq!(group("untested"), Some("Untested"));
+        assert_eq!(group("layer"), Some("Graphics cache"));
+        for var in [
+            "LARP_FRAME_RATE",
+            "LARP_UPSCALER",
+            "LARP_UPSCALER_SCALE",
+            "LARP_FRAME_GENERATION",
+            "LARP_FRAME_GENERATOR",
+            "LARP_REFLEX",
+            "LARP_TEXTURE_DETAIL",
+        ] {
+            assert!(settings.has_env(var), "{var}");
+        }
+    }
+
+    #[test]
+    fn texture_detail_maps_between_the_setting_and_launch_values() {
+        for (env, setting) in [
+            ("0", "full"),
+            ("1", "1 level down"),
+            ("2", "2 levels down"),
+        ] {
+            assert_eq!(setting_value_from_env("texture_detail", env), Some(setting));
+            assert_eq!(env_value_from_setting("texture_detail", setting), env);
+        }
+    }
+
+    #[test]
+    fn the_generator_is_hidden_when_generation_is_off() {
+        assert!(hidden_setting("frame_generator", Some("off")));
+        assert!(!hidden_setting("frame_generator", Some("2x")));
+        assert!(!hidden_setting("upscaler", Some("off")));
+    }
 
     #[test]
     fn documented_slider_defaults_are_real_values_on_the_axis() {
@@ -167,49 +242,55 @@ mod tests {
 
 impl App {
     pub(super) fn setting_rows(&self) -> Vec<MenuRow> {
-        let tabs = self.settings.tabs();
-        let Some(section) = tabs.get(self.tab) else {
+        if self.settings.tabs().get(self.tab).is_none() {
             return Vec::new();
-        };
-        let section_about = self
-            .settings
-            .doc
-            .sections
-            .iter()
-            .find(|s| &s.name == section)
-            .map_or("", |s| s.about.as_str());
+        }
         let running = self.game_running();
-        self.settings
+        let mut overrides = self.config.entry().launch.clone();
+        overrides.extend(self.config.entry().custom.clone());
+        let generation = self
+            .settings
             .doc
             .items
             .iter()
-            .filter(|i| &i.section == section)
+            .find(|item| item.key == "frame_generation")
+            .and_then(|item| {
+                item.env
+                    .as_deref()
+                    .and_then(|var| {
+                        env::effective(var, &overrides, &self.linux_env, &self.data_home)
+                            .map(|(value, _)| value)
+                    })
+                    .or_else(|| {
+                        (!item.value.eq_ignore_ascii_case("default")).then(|| item.value.clone())
+                    })
+            });
+        let mut rows: Vec<MenuRow> = self.settings
+            .doc
+            .items
+            .iter()
+            .filter(|i| {
+                (group(&i.section).is_some() || i.section == "picture")
+                    && !hidden_setting(&i.key, generation.as_deref())
+            })
             .map(|item| {
                 let effective = item.env.as_ref().and_then(|var| {
-                    let launch = &self.config.entry().launch;
-                    Some((var, env::effective(var, launch, &self.linux_env, &self.data_home)?))
+                    Some((var, env::effective(var, &overrides, &self.linux_env, &self.data_home)?))
+                });
+                let env_value = effective.as_ref().map(|(_, (value, _))| {
+                    setting_value_from_env(&item.key, value).map_or(value.as_str(), |mapped| mapped)
                 });
                 let is_default = item.value.eq_ignore_ascii_case("default");
                 let default_value = is_default.then(|| documented_default(&item.key)).flatten();
-                let value = if let Some(default) = default_value {
-                    shown(default)
-                } else if is_default {
-                    "Default".to_owned()
+                let actual = env_value.or(if is_default {
+                    default_value
                 } else {
-                    shown(&item.value)
-                };
+                    Some(item.value.as_str())
+                });
+                let value = actual.map_or_else(|| "Default".to_owned(), shown);
                 let control = match (&item.kind, &effective) {
-                    // one place for it: the Launch Options page
-                    (_, Some((_, (set, env::Source::Launcher)))) => {
-                        Control::Info(format!("{} · Launch Options", shown(set)))
-                    }
                     (Kind::Slider(c), _) => {
                         let axis = slider_axis(c);
-                        let actual = if is_default {
-                            default_value
-                        } else {
-                            Some(item.value.as_str())
-                        };
                         let index = actual.and_then(|actual| {
                             axis.iter().position(|step| step.eq_ignore_ascii_case(actual))
                         });
@@ -220,16 +301,6 @@ impl App {
                     (Kind::Unknown, _) => Control::Info(value),
                 };
                 let mut warnings = Vec::new();
-                if let Some((var, (value, source))) = &effective {
-                    warnings.push(if *source == env::Source::Launcher {
-                        format!("Set to {} on the Launch Options page, so it is changed there, not here.", shown(value))
-                    } else {
-                        format!(
-                            "Ignored for now: {} starts the game with {var}={value}, which wins over this setting.",
-                            capital(source.name())
-                        )
-                    });
-                }
                 let flag = !warnings.is_empty();
                 if running {
                     warnings.push(
@@ -241,7 +312,7 @@ impl App {
                 if item.kind == Kind::Folder {
                     about.push_str("\n\nPress Enter to choose a folder, ← → for the default.");
                 }
-                let mut footnote = String::from("Applies on next launch: LARP reads this file once, at start.");
+                let mut footnote = String::from("Applies on next launch.");
                 if item.effect.contains("next start") || item.effect.is_empty() {
                     footnote = "Applies on next launch.".to_owned();
                 }
@@ -254,49 +325,89 @@ impl App {
                     footnote.push_str(&format!("\nValues: {}", shown(&list)));
                 }
                 footnote.push_str(&format!("\nKey: {}", item.key));
-                if !section_about.is_empty() {
-                    footnote.push_str(&format!("\n\n{section_about}"));
+                if let Some(var) = &item.env {
+                    footnote.push_str(&format!("\nVariable: {var}"));
+                }
+                let mut label = shown(&item.label);
+                if item.key == "keep_graphics_pipelines" {
+                    label = "Keep pipelines warm".to_owned();
                 }
                 MenuRow {
                     action: Action::Setting(item.key.clone()),
-                    label: shown(&item.label),
+                    label,
                     control,
                     about,
                     warning: (!warnings.is_empty()).then(|| warnings.join("\n\n")),
                     flag,
                     footnote,
-                    can_reset: !item.value.eq_ignore_ascii_case("default"),
+                    can_reset: !item.value.eq_ignore_ascii_case("default")
+                        || item.env.as_ref().is_some_and(|var| {
+                            self.config.entry().launch.contains_key(var)
+                                || self.config.entry().custom.contains_key(var)
+                        }),
+                    group: group(&item.section).map(str::to_owned),
                 }
             })
-            .collect()
+            .collect();
+        let (cache_options, video_options): (Vec<_>, Vec<_>) = self
+            .video_option_rows()
+            .into_iter()
+            .partition(|row| row.group.as_deref() == Some("Graphics cache"));
+        rows.splice(0..0, video_options);
+        rows.extend(cache_options);
+        rows
     }
 
     pub(super) fn change_setting(&mut self, key: &str, event: Event) {
         let Some(item) = self.settings.doc.items.iter().find(|i| i.key == key) else {
             return;
         };
+        let (item_env, item_value, is_slider, is_folder, choices) = (
+            item.env.clone(),
+            item.value.clone(),
+            matches!(item.kind, Kind::Slider(_)),
+            item.kind == Kind::Folder,
+            choices(item),
+        );
+        let setting_env = item_env.as_deref();
         if matches!(event, Event::Reset) {
-            if !item.value.eq_ignore_ascii_case("default") {
+            let mut launcher_override = false;
+            if let Some(var) = setting_env {
+                let entry = self.config.entry_mut();
+                launcher_override = entry.launch.remove(var).is_some() | entry.custom.remove(var).is_some();
+                if launcher_override {
+                    self.save_config();
+                }
+            }
+            if !item_value.eq_ignore_ascii_case("default") {
                 self.write_setting(key, "default");
+            } else if launcher_override {
+                self.message = "Reset to default.".to_owned();
             }
             return;
         }
-        let choices = choices(item);
         if choices.is_empty() {
             return;
         }
-        if let Some(var) = item
-            .env
-            .as_ref()
-            .filter(|v| self.config.entry().launch.contains_key(*v))
-        {
-            self.message = format!("{var} is set on the Launch Options page: change it there.");
-            return;
-        }
-        let slider = matches!(item.kind, Kind::Slider(_));
-        let axis = slider.then(|| slider_axis(&choices));
+        let axis = is_slider.then(|| slider_axis(&choices));
         let len = choices.len() as i32;
-        let now = position(&choices, &item.value);
+        let effective_value = item_env.as_deref().and_then(|var| {
+            let mut overrides = self.config.entry().launch.clone();
+            overrides.extend(self.config.entry().custom.clone());
+            env::effective(var, &overrides, &self.linux_env, &self.data_home)
+                .map(|(value, _)| setting_value_from_env(key, &value).map_or(value, str::to_owned))
+        });
+        let current_value = effective_value.or_else(|| {
+            if item_value.eq_ignore_ascii_case("default") {
+                documented_default(key)
+                    .map(str::to_owned)
+                    .or_else(|| (!is_slider).then(|| "default".to_owned()))
+            } else {
+                Some(item_value.clone())
+            }
+        });
+        let current = current_value.as_deref();
+        let now = current.and_then(|value| position(&choices, value));
         let next = match event {
             Event::Set(i) => {
                 if let Some(axis) = &axis {
@@ -305,44 +416,57 @@ impl App {
                     i.min(choices.len() - 1)
                 }
             }
-            Event::Activate if item.kind == Kind::Folder => {
+            Event::Activate if is_folder => {
                 self.pick(PickFor::Setting(key.to_owned()));
                 return;
             }
             Event::Activate if let Some(axis) = &axis => {
-                let current = if item.value.eq_ignore_ascii_case("default") {
-                    documented_default(key).and_then(|v| axis.iter().position(|step| step == v))
-                } else {
-                    axis.iter()
-                        .position(|step| step.eq_ignore_ascii_case(&item.value))
-                };
-                step_slider(axis, current, 1)
+                step_slider(axis, current.and_then(|value| axis.iter().position(|step| step.eq_ignore_ascii_case(value))), 1)
             }
             Event::Activate => now.map_or(0, |i| (i + 1) % choices.len()),
-            Event::Step(by) => match (now, &item.kind) {
-                (Some(_), Kind::Slider(_)) => {
+            Event::Step(by) => match (now, is_slider) {
+                (Some(_), true) => {
                     let axis = axis.as_ref().expect("slider axis");
-                    let current = if item.value.eq_ignore_ascii_case("default") {
-                        documented_default(key).and_then(|v| axis.iter().position(|step| step == v))
-                    } else {
-                        axis.iter()
-                            .position(|step| step.eq_ignore_ascii_case(&item.value))
-                    };
+                    let current = current.and_then(|value| axis.iter().position(|step| step.eq_ignore_ascii_case(value)));
                     step_slider(axis, current, by)
                 }
-                (Some(i), _) => (i as i32 + by).rem_euclid(len) as usize,
-                (None, Kind::Slider(_)) => {
+                (Some(i), false) => (i as i32 + by).rem_euclid(len) as usize,
+                (None, true) => {
                     let axis = axis.as_ref().expect("slider axis");
                     unknown_default_step(axis)
                 }
-                (None, _) => 0,
+                (None, false) => 0,
             },
             Event::Reset => unreachable!(),
         };
         let value = axis
             .as_ref()
             .map_or_else(|| choices[next].clone(), |axis| axis[next].clone());
-        if value != item.value {
+        if let Some(var) = setting_env.filter(|_| !value.eq_ignore_ascii_case("default")) {
+            let launch_value = env_value_from_setting(key, &value);
+            let entry = self.config.entry_mut();
+            if env::LAUNCH_OPTIONS.iter().any(|option| option.env == var) {
+                entry.custom.remove(var);
+                entry.launch.insert(var.to_owned(), launch_value);
+            } else {
+                entry.launch.remove(var);
+                entry.custom.insert(var.to_owned(), launch_value);
+            }
+            self.save_config();
+            self.message = format!("Set {key} to {value}.");
+        } else if value.eq_ignore_ascii_case("default")
+            && let Some(var) = setting_env
+        {
+            let entry = self.config.entry_mut();
+            entry.launch.remove(var);
+            entry.custom.remove(var);
+            self.save_config();
+            if !item_value.eq_ignore_ascii_case("default") {
+                self.write_setting(key, "default");
+            } else {
+                self.message = "Reset to default.".to_owned();
+            }
+        } else if value != item_value {
             self.write_setting(key, &value);
         }
     }
@@ -360,11 +484,4 @@ impl App {
         self.settings.modified = None;
         self.settings.refresh(&self.data_home);
     }
-}
-
-fn capital(text: &str) -> String {
-    let mut chars = text.chars();
-    chars
-        .next()
-        .map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
 }

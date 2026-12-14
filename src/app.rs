@@ -93,6 +93,8 @@ struct MenuRow {
     footnote: String,
     /// Whether this row currently has a value to reset.
     can_reset: bool,
+    /// Optional in-page category heading, used by Game Settings.
+    group: Option<String>,
 }
 
 enum PickFor {
@@ -710,15 +712,17 @@ impl App {
         let title = PAGES.iter().find(|p| p.0 == self.page).map_or("", |p| p.2);
         ui.label(RichText::new(title.to_uppercase()).font(style::head(52.0)));
         let tabs = self.tab_names();
-        if tabs.len() > 1 {
+        if !tabs.is_empty() {
             let mode = self.pad.mode();
             // the row is as tall as the tab labels, so the chips centre on them
             ui.scope(|ui| {
                 ui.spacing_mut().interact_size.y = 34.0;
                 ui.horizontal(|ui| {
-                    for &chip in Prompt::TabPrev.chips(mode) {
-                        if glyphs::chip(ui, chip).clicked() {
-                            self.turn_tab(-1);
+                    if tabs.len() > 1 {
+                        for &chip in Prompt::TabPrev.chips(mode) {
+                            if glyphs::chip(ui, chip).clicked() {
+                                self.turn_tab(-1);
+                            }
                         }
                     }
                     for (n, name) in tabs.iter().enumerate() {
@@ -748,9 +752,11 @@ impl App {
                         }
                     }
                     ui.add_space(10.0);
-                    for &chip in Prompt::TabNext.chips(mode) {
-                        if glyphs::chip(ui, chip).clicked() {
-                            self.turn_tab(1);
+                    if tabs.len() > 1 {
+                        for &chip in Prompt::TabNext.chips(mode) {
+                            if glyphs::chip(ui, chip).clicked() {
+                                self.turn_tab(1);
+                            }
                         }
                     }
                 });
@@ -778,6 +784,17 @@ impl App {
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 3.0;
                         for (n, row) in rows.iter().enumerate() {
+                            if row.group.as_ref().is_some_and(|group| {
+                                n == 0 || rows[n - 1].group.as_ref() != Some(group)
+                            }) {
+                                ui.add_space(13.0);
+                                ui.label(
+                                    RichText::new(row.group.as_deref().unwrap_or_default().to_uppercase())
+                                        .font(style::head(18.0))
+                                        .color(style::TEXT),
+                                );
+                                ui.add_space(3.0);
+                            }
                             let selected = n == self.selected;
                             let (response, event) = style::row(
                                 ui,

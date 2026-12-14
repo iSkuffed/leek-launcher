@@ -104,7 +104,7 @@ pub const LAUNCH_OPTIONS: &[LaunchOption] = &[
     LaunchOption {
         env: "LARP_PIPELINE_BLOBS",
         label: "Keep compiled pipelines",
-        about: "1 keeps compiled pipelines on disk and loads them from there. 0 keeps none: every pipeline is compiled anew each run. A workaround for corruption from cached blobs under Mesa RADV.",
+        about: "Yes keeps compiled pipelines on disk and loads them from there. No keeps none: every pipeline is compiled anew each run. A workaround for corruption from cached blobs under Mesa RADV.",
         values: ZERO_ONE,
     },
     LaunchOption {
@@ -116,7 +116,7 @@ pub const LAUNCH_OPTIONS: &[LaunchOption] = &[
     LaunchOption {
         env: "LARP_LINUX_INHIBIT_IDLE",
         label: "Keep the screen awake",
-        about: "1 keeps the screen from blanking while the game runs (gamepad input does not count as activity for the screensaver). 0 turns that off.",
+        about: "Yes keeps the screen from blanking while the game runs (gamepad input does not count as activity for the screensaver). No turns that off.",
         values: ZERO_ONE,
     },
     LaunchOption {
@@ -140,55 +140,55 @@ pub const LAUNCH_OPTIONS: &[LaunchOption] = &[
     LaunchOption {
         env: "DXVK_ASYNC",
         label: "DXVK async shaders",
-        about: "Compiles shaders on other threads (a DXVK patch; vkd3d-proton ignores it).",
+        about: "Yes compiles shaders on other threads (a DXVK patch; vkd3d-proton ignores it).",
         values: ZERO_ONE,
     },
     LaunchOption {
         env: "PROTON_ENABLE_NVAPI",
         label: "Proton NVAPI",
-        about: "1 loads NVIDIA's NVAPI in the game's prefix.",
+        about: "Yes loads NVIDIA's NVAPI in the game's prefix.",
         values: ZERO_ONE,
     },
     LaunchOption {
         env: "PROTON_HIDE_NVIDIA_GPU",
         label: "Proton hides NVIDIA GPU",
-        about: "1 makes the game see an AMD card instead of an NVIDIA one.",
+        about: "Yes makes the game see an AMD card instead of an NVIDIA one.",
         values: ZERO_ONE,
     },
     LaunchOption {
         env: "PROTON_NO_ESYNC",
         label: "Proton without esync",
-        about: "1 turns off esync, Proton's eventfd-based synchronisation.",
+        about: "Yes turns off esync, Proton's eventfd-based synchronisation.",
         values: ZERO_ONE,
     },
     LaunchOption {
         env: "PROTON_NO_FSYNC",
         label: "Proton without fsync",
-        about: "1 turns off fsync, Proton's futex-based synchronisation.",
+        about: "Yes turns off fsync, Proton's futex-based synchronisation.",
         values: ZERO_ONE,
     },
     LaunchOption {
         env: "WINE_LARGE_ADDRESS_AWARE",
         label: "Wine large address aware",
-        about: "1 lets 32-bit programs use more than 2 GB of address space.",
+        about: "Yes lets 32-bit programs use more than 2 GB of address space.",
         values: ZERO_ONE,
     },
     LaunchOption {
         env: "__GL_SHADER_DISK_CACHE",
         label: "NVIDIA shader cache",
-        about: "1 keeps the NVIDIA driver's own shader cache on disk.",
+        about: "Yes keeps the NVIDIA driver's own shader cache on disk.",
         values: ZERO_ONE,
     },
     LaunchOption {
         env: "__GL_SHADER_DISK_CACHE_SKIP_CLEANUP",
         label: "NVIDIA cache cleanup off",
-        about: "1 stops the NVIDIA driver trimming its shader cache.",
+        about: "Yes stops the NVIDIA driver trimming its shader cache.",
         values: ZERO_ONE,
     },
     LaunchOption {
         env: "__GL_THREADED_OPTIMIZATION",
         label: "NVIDIA threaded optimization",
-        about: "1 lets the NVIDIA driver use a second thread for its own work.",
+        about: "Yes lets the NVIDIA driver use a second thread for its own work.",
         values: ZERO_ONE,
     },
 ];
@@ -273,8 +273,8 @@ impl Source {
         match self {
             Source::Launcher => "LL",
             Source::Environment => "env",
-            Source::LinuxEnv => "linux.env",
-            Source::RunScript => "run.sh",
+            Source::LinuxEnv => "environment",
+            Source::RunScript => "LARP default",
         }
     }
 
@@ -283,7 +283,7 @@ impl Source {
             Source::Launcher => "your launch options",
             Source::Environment => "the launcher's environment",
             Source::LinuxEnv => "the environment",
-            Source::RunScript => "LARP's run.sh",
+            Source::RunScript => "LARP's defaults",
         }
     }
 }

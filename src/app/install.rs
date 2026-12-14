@@ -183,6 +183,7 @@ impl App {
             flag: false,
             footnote: String::new(),
             can_reset: false,
+            group: None,
         };
         let button = |value: String, action: &str| Control::Button {
             value,
