@@ -476,7 +476,7 @@ impl App {
             return;
         };
         match ini::write(&path, key, value) {
-            Ok(()) => self.message = format!("Saved {key} = {value}. Applies on next launch."),
+            Ok(()) => self.message = "Saved.".to_owned(),
             Err(error) => self.message = format!("Not saved: {error:#}"),
         }
         // show the file's new state at once

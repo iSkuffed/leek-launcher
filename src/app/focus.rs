@@ -51,7 +51,7 @@ pub fn leaves_page(nav: Nav, control: Option<&Control>) -> bool {
     match nav {
         Nav::Back => true,
         Nav::Left => match control {
-            None | Some(Control::Button { .. } | Control::Info(_)) => true,
+            None | Some(Control::Button { .. } | Control::Info(_) | Control::Keys { .. }) => true,
             Some(Control::Slider { index, .. }) => *index == Some(0),
             Some(Control::Pick(_)) => false,
         },

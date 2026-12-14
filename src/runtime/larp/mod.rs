@@ -1,6 +1,7 @@
 //! Everything that is LARP's: its releases, its folder, its `settings.ini`,
 //! its environment, its scripts and VISE, which loads into its `bin/`.
 
+pub mod controls;
 pub mod env;
 pub mod ini;
 pub mod vise;

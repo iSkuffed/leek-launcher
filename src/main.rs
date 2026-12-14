@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 fn usage() -> String {
     format!(
-        "{NAME}\n\n  --config-dir <dir>  keep the launcher's config and logs here\n  --data-dir <dir>    use this as LARP's data folder instead of ~/.local/share/larp\n  --page <name>       open on play, settings, options or install\n  --print-launch      print what Play would run and its added environment, then exit
+        "{NAME}\n\n  --config-dir <dir>  keep the launcher's config and logs here\n  --data-dir <dir>    use this as LARP's data folder instead of ~/.local/share/larp\n  --page <name>       open on play, settings, options, controls or install\n  --print-launch      print what Play would run and its added environment, then exit
   --prompts <mode>    show the hints for pad or keyboard, and ignore the pad (for screenshots)"
     )
 }

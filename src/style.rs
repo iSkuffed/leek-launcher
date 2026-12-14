@@ -9,6 +9,7 @@ use eframe::egui::{
     TextureHandle, TextureOptions, Ui, WidgetInfo, WidgetType, pos2, text::LayoutJob,
     text::TextWrapping, vec2,
 };
+use launcher::runtime::larp::controls::key_label;
 
 pub const PLUM: Color32 = Color32::from_rgb(34, 16, 42);
 pub const INK: Color32 = Color32::from_rgb(36, 17, 44);
@@ -207,6 +208,15 @@ pub enum Control {
         action: String,
     },
     Info(String),
+    /// An action's keys and mouse buttons, as glyphs. The whole row rebinds.
+    Keys {
+        keys: Vec<u8>,
+        /// Those another action listens to as well.
+        shared: Vec<u8>,
+        listening: bool,
+        /// A "+" that adds one more.
+        add: bool,
+    },
 }
 
 pub enum Event {
@@ -266,6 +276,7 @@ pub fn row(
     );
     let pointer = response.interact_pointer_pos();
     let mut event = None;
+    let names;
     let value = match control {
         Control::Slider {
             index,
@@ -392,6 +403,45 @@ pub fn row(
             );
             text
         }
+        Control::Keys { keys, shared, listening, add } => {
+            // room for the "+", so the caps line up whether it shows or not
+            let mut right = area.right() - 28.0;
+            if *add && (selected || response.hovered()) {
+                let plus = Rect::from_center_size(pos2(area.right() - 11.0, middle), vec2(22.0, 22.0));
+                let (fill, on) = cap_colors(selected);
+                painter.rect_filled(plus, 4.0, fill);
+                painter.text(plus.center(), Align2::CENTER_CENTER, "+", body(16.0), on);
+                if response.clicked() && pointer.is_some_and(|p| plus.expand(5.0).contains(p)) {
+                    event = Some(Event::Step(1));
+                }
+            }
+            if *listening {
+                let galley = painter.layout_no_wrap("PRESS A KEY…".to_owned(), head(18.0), INK);
+                let cap = Align2::RIGHT_CENTER
+                    .anchor_size(pos2(right, middle), galley.size() + vec2(16.0, 4.0));
+                painter.rect_filled(cap, 4.0, PINK);
+                painter.galley(cap.center() - galley.size() / 2.0, galley, INK);
+                right = cap.left() - 6.0;
+            } else if keys.is_empty() {
+                line(painter, pos2(right, middle), Align2::RIGHT_CENTER, "None", body(13.0), soft, 60.0);
+            }
+            for &vk in keys.iter().rev() {
+                if right - area.left() < 30.0 {
+                    break;
+                }
+                let colors = if shared.contains(&vk) { (PINK, INK) } else { cap_colors(selected) };
+                right = binding_cap(painter, pos2(right, middle), vk, colors) - 6.0;
+            }
+            if !shared.is_empty() {
+                let color = if selected { INK } else { PINK };
+                line(painter, pos2(right - 2.0, middle), Align2::RIGHT_CENTER, "shared", body(12.0), color, 50.0);
+            }
+            if response.clicked() && event.is_none() {
+                event = Some(Event::Activate);
+            }
+            names = keys.iter().map(|&vk| key_label(vk)).collect::<Vec<_>>().join(", ");
+            &names
+        }
     };
     response
         .widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, format!("{label}: {value}")));
@@ -401,6 +451,75 @@ pub fn row(
         event
     };
     (response, event)
+}
+
+/// A key cap's fill and lettering; dark on the selected row's white.
+fn cap_colors(selected: bool) -> (Color32, Color32) {
+    if selected {
+        (INK, TEXT)
+    } else {
+        (Color32::from_white_alpha(210), INK)
+    }
+}
+
+/// The glyph for key or mouse button `vk`, ending at `at`. Returns its left edge.
+fn binding_cap(painter: &Painter, at: Pos2, vk: u8, (fill, on): (Color32, Color32)) -> f32 {
+    // left, right and middle button, then the two on the side
+    if matches!(vk, 0x01 | 0x02 | 0x04..=0x06) {
+        let side = match vk {
+            0x05 => Some("4"),
+            0x06 => Some("5"),
+            _ => None,
+        };
+        let width = if side.is_some() { 36.0 } else { 26.0 };
+        let cap = Align2::RIGHT_CENTER.anchor_size(at, vec2(width, 22.0));
+        painter.rect_filled(cap, 4.0, fill);
+        let body_at = pos2(cap.left() + 13.0, cap.center().y);
+        let mouse = Rect::from_center_size(body_at, vec2(12.0, 17.0));
+        let middle = mouse.top() + 7.0;
+        let stroke = Stroke::new(1.3_f32, on);
+        painter.rect_stroke(mouse, 6.0, stroke, StrokeKind::Middle);
+        painter.hline(mouse.x_range(), middle, stroke);
+        painter.vline(body_at.x, mouse.top()..=middle, stroke);
+        match vk {
+            0x01 | 0x02 => {
+                let (from, to, radius) = if vk == 0x01 {
+                    (mouse.left(), body_at.x, CornerRadius { nw: 6, ..CornerRadius::ZERO })
+                } else {
+                    (body_at.x, mouse.right(), CornerRadius { ne: 6, ..CornerRadius::ZERO })
+                };
+                let button = Rect::from_min_max(pos2(from, mouse.top()), pos2(to, middle));
+                painter.rect_filled(button, radius, on);
+            }
+            0x04 => {
+                let wheel = Rect::from_center_size(pos2(body_at.x, mouse.top() + 4.0), vec2(4.0, 6.0));
+                painter.rect_filled(wheel, 2.0, on);
+            }
+            _ => {
+                // forward sits above back
+                let y = if vk == 0x06 { middle - 1.0 } else { middle + 4.0 };
+                let button = Rect::from_center_size(pos2(mouse.left() - 1.5, y), vec2(3.0, 4.5));
+                painter.rect_filled(button, 1.0, on);
+            }
+        }
+        if let Some(number) = side {
+            painter.text(pos2(cap.right() - 9.0, cap.center().y), Align2::CENTER_CENTER, number, body(12.0), on);
+        }
+        return cap.left();
+    }
+    let name = match vk {
+        0x26 => "⏶".to_owned(),
+        0x28 => "⏷".to_owned(),
+        0x25 => "⏴".to_owned(),
+        0x27 => "⏵".to_owned(),
+        _ => key_label(vk),
+    };
+    let galley = painter.layout_no_wrap(name, body(12.0), on);
+    let size = vec2((galley.size().x + 12.0).max(22.0), 22.0);
+    let cap = Align2::RIGHT_CENTER.anchor_size(at, size);
+    painter.rect_filled(cap, 4.0, fill);
+    painter.galley(cap.center() - galley.size() / 2.0, galley, on);
+    cap.left()
 }
 
 /// The big white button of the front page.
