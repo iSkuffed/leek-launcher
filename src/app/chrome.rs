@@ -136,24 +136,14 @@ fn edges(ctx: &egui::Context, screen: Rect) {
     }
 }
 
-/// The launcher's logo as the window icon: made square, so it isn't stretched.
+/// The window icon: assets/icon.png, already square at 256 px.
 pub fn icon() -> IconData {
-    const SIDE: u32 = 256;
-    let logo = image::load_from_memory(include_bytes!("../../assets/leek-logo.png"))
+    let icon = image::load_from_memory(include_bytes!("../../assets/icon.png"))
         .expect("a bundled picture")
         .into_rgba8();
-    let side = logo.width().max(logo.height());
-    let mut square = image::RgbaImage::new(side, side);
-    image::imageops::overlay(
-        &mut square,
-        &logo,
-        ((side - logo.width()) / 2).into(),
-        ((side - logo.height()) / 2).into(),
-    );
-    let small = image::imageops::resize(&square, SIDE, SIDE, image::imageops::FilterType::Lanczos3);
     IconData {
-        rgba: small.into_raw(),
-        width: SIDE,
-        height: SIDE,
+        width: icon.width(),
+        height: icon.height(),
+        rgba: icon.into_raw(),
     }
 }
