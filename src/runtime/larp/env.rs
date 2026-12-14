@@ -18,8 +18,11 @@ pub struct LaunchOption {
     pub env: &'static str,
     pub label: &'static str,
     pub about: &'static str,
+    /// The accepted values; none: a text value.
     pub values: &'static [&'static str],
 }
+
+const ZERO_ONE: &[&str] = &["0", "1"];
 
 /// Names and values from LARP's `settings.rs` and `docs/environment-variables.md`.
 pub const LAUNCH_OPTIONS: &[LaunchOption] = &[
@@ -74,11 +77,126 @@ pub const LAUNCH_OPTIONS: &[LaunchOption] = &[
         about: "Frames a second the game aims for. LARP's Linux script asks for 60 unless told otherwise, so set it here rather than in the settings page.",
         values: &["30", "40", "60", "120", "240"],
     },
+    LaunchOption {
+        env: "LARP_TEXTURE_DETAIL",
+        label: "Texture detail",
+        about: "Streamed textures one or two levels coarser than the title asks for, at every distance, for a card whose memory fills. 0 is full, 1 is one level down, 2 is two levels down.",
+        values: &["0", "1", "2"],
+    },
+    LaunchOption {
+        env: "LARP_DISPLAY_MODE",
+        label: "Display mode",
+        about: "Borderless enters a frameless window covering its monitor at startup. LARP has no separate exclusive fullscreen.",
+        values: &["windowed", "borderless"],
+    },
+    LaunchOption {
+        env: "LARP_PRELOAD_THREADS",
+        label: "Shader compile threads",
+        about: "Worker threads for background shader and pipeline compilation: low, medium, high, max, or a number from 1 to 32. Unset, LARP picks by processors and memory.",
+        values: &[],
+    },
+    LaunchOption {
+        env: "LARP_PIPELINE_HOLD_PRIORITY",
+        label: "Menu compile priority",
+        about: "Priority of the compilation workers while the game is held at its menu. Normal competes with everything else on the PC for the whole first compilation, for a gain of about 3%.",
+        values: &["below", "normal"],
+    },
+    LaunchOption {
+        env: "LARP_PIPELINE_BLOBS",
+        label: "Keep compiled pipelines",
+        about: "1 keeps compiled pipelines on disk and loads them from there. 0 keeps none: every pipeline is compiled anew each run. A workaround for corruption from cached blobs under Mesa RADV.",
+        values: ZERO_ONE,
+    },
+    LaunchOption {
+        env: "LARP_LINUX_GPU",
+        label: "GPU vendor",
+        about: "Which card LARP's Linux scripts set up for. Auto picks NVIDIA on a mixed NVIDIA and AMD system.",
+        values: &["auto", "nvidia", "amd"],
+    },
+    LaunchOption {
+        env: "LARP_LINUX_INHIBIT_IDLE",
+        label: "Keep the screen awake",
+        about: "1 keeps the screen from blanking while the game runs (gamepad input does not count as activity for the screensaver). 0 turns that off.",
+        values: ZERO_ONE,
+    },
+    LaunchOption {
+        env: "PROTONPATH",
+        label: "Proton folder",
+        about: "The Proton to run the game with, a folder such as a GE-Proton in compatibilitytools.d. Unset, LARP picks one it finds.",
+        values: &[],
+    },
+    LaunchOption {
+        env: "VKD3D_CONFIG",
+        label: "VKD3D config",
+        about: "vkd3d-proton's options, separated by commas, such as fault or pipeline_library_app_cache.",
+        values: &[],
+    },
+    LaunchOption {
+        env: "VKD3D_DEBUG",
+        label: "VKD3D log level",
+        about: "How much vkd3d-proton writes to the log.",
+        values: &["none", "err", "fixme", "warn", "info", "trace"],
+    },
+    LaunchOption {
+        env: "DXVK_ASYNC",
+        label: "DXVK async shaders",
+        about: "Compiles shaders on other threads (a DXVK patch; vkd3d-proton ignores it).",
+        values: ZERO_ONE,
+    },
+    LaunchOption {
+        env: "PROTON_ENABLE_NVAPI",
+        label: "Proton NVAPI",
+        about: "1 loads NVIDIA's NVAPI in the game's prefix.",
+        values: ZERO_ONE,
+    },
+    LaunchOption {
+        env: "PROTON_HIDE_NVIDIA_GPU",
+        label: "Proton hides NVIDIA GPU",
+        about: "1 makes the game see an AMD card instead of an NVIDIA one.",
+        values: ZERO_ONE,
+    },
+    LaunchOption {
+        env: "PROTON_NO_ESYNC",
+        label: "Proton without esync",
+        about: "1 turns off esync, Proton's eventfd-based synchronisation.",
+        values: ZERO_ONE,
+    },
+    LaunchOption {
+        env: "PROTON_NO_FSYNC",
+        label: "Proton without fsync",
+        about: "1 turns off fsync, Proton's futex-based synchronisation.",
+        values: ZERO_ONE,
+    },
+    LaunchOption {
+        env: "WINE_LARGE_ADDRESS_AWARE",
+        label: "Wine large address aware",
+        about: "1 lets 32-bit programs use more than 2 GB of address space.",
+        values: ZERO_ONE,
+    },
+    LaunchOption {
+        env: "__GL_SHADER_DISK_CACHE",
+        label: "NVIDIA shader cache",
+        about: "1 keeps the NVIDIA driver's own shader cache on disk.",
+        values: ZERO_ONE,
+    },
+    LaunchOption {
+        env: "__GL_SHADER_DISK_CACHE_SKIP_CLEANUP",
+        label: "NVIDIA cache cleanup off",
+        about: "1 stops the NVIDIA driver trimming its shader cache.",
+        values: ZERO_ONE,
+    },
+    LaunchOption {
+        env: "__GL_THREADED_OPTIMIZATION",
+        label: "NVIDIA threaded optimization",
+        about: "1 lets the NVIDIA driver use a second thread for its own work.",
+        values: ZERO_ONE,
+    },
 ];
 
 /// `NAME=value` lines of a shell env file such as `linux.env`, read for display.
-// ponytail: no shell expansion; a value like $HOME/x is shown as written
+// ponytail: only $HOME is expanded; other shell syntax is shown as written
 pub fn parse_env_file(text: &str) -> Vars {
+    let home = home().to_string_lossy().into_owned();
     text.lines()
         .filter_map(|line| {
             let line = line.trim();
@@ -92,18 +210,22 @@ pub fn parse_env_file(text: &str) -> Vars {
                 Some(quote @ ('"' | '\'')) => value[1..].split(quote).next().unwrap_or(""),
                 _ => value.split(" #").next().unwrap_or("").trim_end(),
             };
-            Some((name.to_owned(), value.to_owned()))
+            Some((name.to_owned(), value.replace("${HOME}", &home).replace("$HOME", &home)))
         })
         .collect()
 }
 
-/// The variables of the user's `linux.env`; empty without the file.
-pub fn linux_env() -> Vars {
-    let path = std::env::var_os("LARP_LINUX_CONFIG").map_or_else(
+/// The file LARP reads as `linux.env`.
+pub fn linux_env_path() -> PathBuf {
+    std::env::var_os("LARP_LINUX_CONFIG").map_or_else(
         || xdg("XDG_CONFIG_HOME", ".config").join("larp/linux.env"),
         PathBuf::from,
-    );
-    std::fs::read_to_string(path)
+    )
+}
+
+/// The variables of the user's `linux.env`; empty without the file.
+pub fn linux_env() -> Vars {
+    std::fs::read_to_string(linux_env_path())
         .map(|text| parse_env_file(&text))
         .unwrap_or_default()
 }
@@ -146,6 +268,16 @@ pub enum Source {
 }
 
 impl Source {
+    /// Short, for beside a value.
+    pub fn tag(self) -> &'static str {
+        match self {
+            Source::Launcher => "LL",
+            Source::Environment => "env",
+            Source::LinuxEnv => "linux.env",
+            Source::RunScript => "run.sh",
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Source::Launcher => "your launch options",
@@ -213,23 +345,71 @@ pub fn check_custom(name: &str, value: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The names `linux.env` sets that no launch option has a row for.
+pub fn extra_names(linux_env: &Vars) -> Vec<&str> {
+    linux_env
+        .keys()
+        .map(String::as_str)
+        .filter(|name| !LAUNCH_OPTIONS.iter().any(|o| o.env == *name))
+        .collect()
+}
+
+/// Whether `value` is one `option` accepts.
+pub fn check_value(option: &LaunchOption, value: &str) -> bool {
+    if !option.values.is_empty() {
+        return option.values.contains(&value);
+    }
+    match option.env {
+        "LARP_PRELOAD_THREADS" => {
+            matches!(value, "low" | "medium" | "med" | "high" | "max" | "full")
+                || value.parse::<u8>().is_ok_and(|n| (1..=32).contains(&n))
+        }
+        _ => !value.is_empty() && !value.contains('\0'),
+    }
+}
+
+/// Whether LARP's `common.sh` keeps a variable the caller set over the one in
+/// `linux.env`. For every other variable `linux.env` is sourced over the
+/// caller's.
+pub fn survives_linux_env(name: &str) -> bool {
+    name.starts_with("LARP_")
+        || matches!(
+            name,
+            "WINEPREFIX"
+                | "PROTONPATH"
+                | "GAMEID"
+                | "VKD3D_CONFIG"
+                | "RADV_EXPERIMENTAL"
+                | "AMD_VULKAN_ICD"
+                | "VK_DRIVER_FILES"
+                | "VK_ICD_FILENAMES"
+        )
+}
+
+/// What to add to the launch script's environment.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Added {
+    pub env: Vec<(String, String)>,
+    /// Variables `linux.env` sets that LARP would let it win over the
+    /// environment: they are passed in a copy of the file (`write_overlay`).
+    pub overlay: Vars,
+}
+
 /// The variables to add to the launch script's environment: the launch
 /// options, then the player's `custom` ones. `overrides` is the inherited
 /// `WINEDLLOVERRIDES`, which VISE's proxy DLL is added to.
 pub fn launch_env(
     launch: &Vars,
     custom: &Vars,
+    linux_env: &Vars,
     vise: bool,
     overrides: Option<&str>,
-) -> Vec<(String, String)> {
+) -> Added {
     let mut out: Vec<(String, String)> = LAUNCH_OPTIONS
         .iter()
         .filter_map(|option| {
             let value = launch.get(option.env)?;
-            option
-                .values
-                .contains(&value.as_str())
-                .then(|| (option.env.to_owned(), value.clone()))
+            check_value(option, value).then(|| (option.env.to_owned(), value.clone()))
         })
         .collect();
     out.extend(
@@ -238,6 +418,15 @@ pub fn launch_env(
             .filter(|(name, value)| check_custom(name, value).is_ok())
             .map(|(name, value)| (name.clone(), value.clone())),
     );
+    let mut added = Added::default();
+    for (name, value) in out {
+        if survives_linux_env(&name) || !linux_env.contains_key(&name) {
+            added.env.push((name, value));
+        } else {
+            added.overlay.insert(name, value);
+        }
+    }
+    let out = &mut added.env;
     if vise {
         // Wine loads its own XInput unless told to try the one beside larp.exe
         const PROXY: &str = "xinput1_4=n,b";
@@ -248,7 +437,30 @@ pub fn launch_env(
         };
         out.push(("WINEDLLOVERRIDES".to_owned(), value));
     }
-    out
+    added
+}
+
+/// `linux.env`'s text with `overlay` set at the end, so it wins.
+pub fn overlay_text(base: &str, overlay: &Vars) -> String {
+    let mut text = base.to_owned();
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str("# set in the launcher\n");
+    for (name, value) in overlay {
+        text.push_str(&format!("{name}='{}'\n", value.replace('\'', r"'\''")));
+    }
+    text
+}
+
+/// Writes that copy to `dir` and returns its path, to be named in
+/// `LARP_LINUX_CONFIG`. The player's own `linux.env` is only read.
+pub fn write_overlay(dir: &Path, overlay: &Vars) -> std::io::Result<PathBuf> {
+    let base = std::fs::read_to_string(linux_env_path()).unwrap_or_default();
+    std::fs::create_dir_all(dir)?;
+    let path = dir.join("linux-overlay.env");
+    std::fs::write(&path, overlay_text(&base, overlay))?;
+    Ok(path)
 }
 
 #[cfg(test)]
@@ -274,22 +486,23 @@ mod tests {
             ("LARP_REFLEX", "sideways"),
             ("LD_PRELOAD", "evil.so"),
         ]);
+        let none = Vars::new();
         assert_eq!(
-            pairs(&launch_env(&launch, &Vars::new(), false, None)),
+            pairs(&launch_env(&launch, &none, &none, false, None).env),
             [
                 ("LARP_FRAME_GENERATION", "3x"),
                 ("LARP_UPSCALER_SCALE", "ultra quality")
             ]
         );
-        assert!(launch_env(&Vars::new(), &Vars::new(), false, Some("dxgi=n,b")).is_empty());
+        assert_eq!(launch_env(&none, &none, &none, false, Some("dxgi=n,b")), Added::default());
     }
 
     #[test]
     fn custom_names_are_checked_and_passed_after_the_options() {
-        for ok in ["MANGOHUD", "_x", "VKD3D_CONFIG", "a1"] {
+        for ok in ["MANGOHUD", "_x", "a1"] {
             assert_eq!(check_custom(ok, "v"), Ok(()), "{ok}");
         }
-        for bad in ["", "1A", "A-B", "A B", "A=B", "ÄB", "LARP_REFLEX"] {
+        for bad in ["", "1A", "A-B", "A B", "A=B", "ÄB", "LARP_REFLEX", "VKD3D_CONFIG"] {
             assert!(check_custom(bad, "v").is_err(), "{bad}");
         }
         assert!(check_custom("A", "x\0y").is_err());
@@ -297,7 +510,7 @@ mod tests {
         let custom = vars(&[("MANGOHUD", "1"), ("A B", "x"), ("LARP_REFLEX", "on")]);
         let launch = vars(&[("LARP_REFLEX", "boost")]);
         assert_eq!(
-            pairs(&launch_env(&launch, &custom, false, None)),
+            pairs(&launch_env(&launch, &custom, &Vars::new(), false, None).env),
             [("LARP_REFLEX", "boost"), ("MANGOHUD", "1")]
         );
     }
@@ -305,7 +518,7 @@ mod tests {
     #[test]
     fn vise_adds_its_dll_override_once() {
         let none = Vars::new();
-        let value = |o| launch_env(&none, &none, true, o).remove(0).1;
+        let value = |o| launch_env(&none, &none, &none, true, o).env.remove(0).1;
         assert_eq!(value(None), "xinput1_4=n,b");
         assert_eq!(value(Some("dxgi=n,b")), "dxgi=n,b;xinput1_4=n,b");
         assert_eq!(value(Some("xinput1_4=b")), "xinput1_4=b");
@@ -340,5 +553,57 @@ mod tests {
             run_script_default("LARP_FRAME_RATE", dir, false),
             Some("60")
         );
+    }
+
+    #[test]
+    fn linux_env_variables_are_all_rows_with_their_source() {
+        let file = vars(&[
+            ("LARP_TEXTURE_DETAIL", "0"),
+            ("PROTON_ENABLE_NVAPI", "1"),
+            ("MY_OWN", "x"),
+        ]);
+        let dir = Path::new("/nonexistent");
+        let launch = vars(&[("LARP_TEXTURE_DETAIL", "2")]);
+        assert_eq!(extra_names(&file), ["MY_OWN"]);
+        assert_eq!(
+            effective("PROTON_ENABLE_NVAPI", &Vars::new(), &file, dir),
+            Some(("1".into(), Source::LinuxEnv))
+        );
+        assert_eq!(
+            effective("LARP_TEXTURE_DETAIL", &launch, &file, dir),
+            Some(("2".into(), Source::Launcher))
+        );
+        assert_eq!(effective("VKD3D_DEBUG", &Vars::new(), &file, dir), None);
+        // accepted values
+        let option = |name| LAUNCH_OPTIONS.iter().find(|o| o.env == name).unwrap();
+        assert!(check_value(option("LARP_TEXTURE_DETAIL"), "1"));
+        assert!(!check_value(option("LARP_TEXTURE_DETAIL"), "full"));
+        for ok in ["16", "max", "1", "32"] {
+            assert!(check_value(option("LARP_PRELOAD_THREADS"), ok), "{ok}");
+        }
+        for bad in ["0", "33", "lots", ""] {
+            assert!(!check_value(option("LARP_PRELOAD_THREADS"), bad), "{bad}");
+        }
+        assert!(check_value(option("VKD3D_CONFIG"), "fault,breadcrumbs"));
+    }
+
+    #[test]
+    fn a_value_linux_env_would_override_goes_into_a_copy_of_it() {
+        // LARP keeps LARP_* and a few more over linux.env's; nothing else
+        let file = vars(&[
+            ("PROTON_ENABLE_NVAPI", "1"),
+            ("VKD3D_CONFIG", "fault"),
+            ("LARP_REFLEX", "boost"),
+            ("MY_OWN", "1"),
+        ]);
+        let launch = vars(&[("PROTON_ENABLE_NVAPI", "0"), ("VKD3D_CONFIG", "x"), ("LARP_REFLEX", "on")]);
+        let added = launch_env(&launch, &vars(&[("MY_OWN", "0")]), &file, false, None);
+        assert_eq!(
+            pairs(&added.env),
+            [("LARP_REFLEX", "on"), ("VKD3D_CONFIG", "x")]
+        );
+        assert_eq!(added.overlay, vars(&[("PROTON_ENABLE_NVAPI", "0"), ("MY_OWN", "0")]));
+        let text = overlay_text("A=1", &vars(&[("PROTON_ENABLE_NVAPI", "it's 0")]));
+        assert_eq!(text, "A=1\n# set in the launcher\nPROTON_ENABLE_NVAPI='it'\\''s 0'\n");
     }
 }

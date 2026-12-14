@@ -152,6 +152,61 @@ fn install_bundle(bundle: &Path, bin: &Path) -> Result<()> {
     Ok(())
 }
 
+/// A Luau script in `scripts/`; switched off, it ends in `.luau.off`.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Script {
+    /// The file name without `.luau` or `.off`.
+    pub name: String,
+    pub enabled: bool,
+    /// Its first comment line.
+    pub about: String,
+}
+
+/// The scripts directly in `bin/scripts`, by name; `lib/` and `examples/` are not looked at.
+pub fn scripts(bin: &Path) -> Vec<Script> {
+    let Ok(entries) = std::fs::read_dir(bin.join("scripts")) else {
+        return Vec::new();
+    };
+    let mut found: Vec<Script> = entries
+        .flatten()
+        .filter(|e| e.path().is_file())
+        .filter_map(|e| {
+            let file = e.file_name().into_string().ok()?;
+            let (name, enabled) = match file.strip_suffix(".luau") {
+                Some(name) => (name, true),
+                None => (file.strip_suffix(".luau.off")?, false),
+            };
+            let text = std::fs::read_to_string(e.path()).unwrap_or_default();
+            Some(Script { name: name.to_owned(), enabled, about: first_comment(&text) })
+        })
+        .collect();
+    found.sort_by(|a, b| a.name.cmp(&b.name));
+    found
+}
+
+/// The first `--` comment line that is not a `--!` directive.
+fn first_comment(text: &str) -> String {
+    text.lines()
+        .map(str::trim)
+        .find(|l| l.starts_with("--") && !l.starts_with("--!"))
+        .map(|l| l.trim_start_matches('-').trim().to_owned())
+        .unwrap_or_default()
+}
+
+/// Switches a script on or off by renaming it, `.luau` and `.luau.off`.
+pub fn set_script(bin: &Path, name: &str, enabled: bool) -> Result<()> {
+    if name.is_empty() || name.contains(['/', '\\']) || name.starts_with('.') {
+        bail!("{name} is not a script name");
+    }
+    let dir = bin.join("scripts");
+    let (on, off) = (dir.join(format!("{name}.luau")), dir.join(format!("{name}.luau.off")));
+    let (from, to) = if enabled { (off, on) } else { (on, off) };
+    if to.exists() {
+        bail!("{} is already there", to.display());
+    }
+    std::fs::rename(&from, &to).with_context(|| format!("renaming {}", from.display()))
+}
+
 /// Where a bundle file goes, or `None` to leave it out.
 fn target(name: &Path, bin: &Path) -> Option<PathBuf> {
     let text = name.to_str()?;
@@ -276,6 +331,35 @@ mod tests {
                 enabled: false
             }
         );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn scripts_are_listed_and_switched_by_renaming() {
+        let root = scratch("test-vise-scripts");
+        put(&root, "scripts/a.luau", "--!nonstrict\n-- does a thing\n-- more\ncode()\n");
+        put(&root, "scripts/b.luau.off", "code()\n");
+        put(&root, "scripts/notes.txt", "-- not a script\n");
+        put(&root, "scripts/lib/c.luau", "-- library\n");
+        put(&root, "scripts/examples/d.luau", "-- example\n");
+        let list = scripts(&root);
+        assert_eq!(
+            list,
+            [
+                Script { name: "a".into(), enabled: true, about: "does a thing".into() },
+                Script { name: "b".into(), enabled: false, about: String::new() },
+            ]
+        );
+        set_script(&root, "a", false).unwrap();
+        set_script(&root, "b", true).unwrap();
+        let on = |n: &str| root.join("scripts").join(n).exists();
+        assert!(on("a.luau.off") && !on("a.luau") && on("b.luau") && !on("b.luau.off"));
+        // contents kept, lib and examples untouched, no clobbering, no escaping
+        assert_eq!(std::fs::read_to_string(root.join("scripts/a.luau.off")).unwrap().lines().count(), 4);
+        assert!(on("lib/c.luau") && on("examples/d.luau"));
+        put(&root, "scripts/a.luau", "new");
+        assert!(set_script(&root, "a", true).is_err());
+        assert!(set_script(&root, "../x", true).is_err() && set_script(&root, "lib/c", false).is_err());
         std::fs::remove_dir_all(&root).unwrap();
     }
 

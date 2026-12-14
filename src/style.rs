@@ -195,6 +195,8 @@ pub enum Control {
     Slider {
         index: Option<usize>,
         len: usize,
+        /// How many first steps (off, none, auto) are an empty bar.
+        empty: usize,
         text: String,
     },
     /// `‹ value ›`
@@ -211,6 +213,22 @@ pub enum Event {
     Step(i32),
     Set(usize),
     Activate,
+}
+
+/// How much of a slider's bar is filled at step `index` of `len`, `None` for an
+/// empty bar. The first `empty` steps fill nothing; the fill starts at the next.
+pub fn fill_part(index: usize, len: usize, empty: usize) -> Option<f32> {
+    if empty == 0 {
+        return Some(index as f32 / (len as f32 - 1.0).max(1.0));
+    }
+    (index >= empty).then(|| (index + 1 - empty) as f32 / (len - empty) as f32)
+}
+
+/// Whether a slider whose first step is `first` starts at "nothing".
+pub fn is_neutral(first: &str) -> bool {
+    ["off", "none", "auto", "default"]
+        .iter()
+        .any(|word| first.eq_ignore_ascii_case(word))
 }
 
 /// A menu row. `flag` marks a row that has something to say on the right panel.
@@ -258,7 +276,7 @@ pub fn row(
     let pointer = response.interact_pointer_pos();
     let mut event = None;
     let value = match control {
-        Control::Slider { index, len, text } => {
+        Control::Slider { index, len, empty, text } => {
             let track = Rect::from_min_max(
                 pos2(area.left(), middle - 4.0),
                 pos2(area.right() - 84.0, middle + 4.0),
@@ -272,8 +290,7 @@ pub fn row(
                     Color32::from_white_alpha(40)
                 },
             );
-            if let Some(index) = index {
-                let part = *index as f32 / (*len as f32 - 1.0).max(1.0);
+            if let Some(part) = index.and_then(|i| fill_part(i, *len, *empty)) {
                 let mut fill = track;
                 fill.set_width((track.width() * part).max(8.0));
                 painter.rect_filled(fill, 4.0, PINK);
@@ -424,7 +441,22 @@ pub fn key(ui: &mut Ui, text: &str) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use super::shown;
+    use super::{fill_part, is_neutral, shown};
+
+    #[test]
+    fn an_off_or_auto_first_step_is_an_empty_bar() {
+        // auto only
+        assert_eq!(fill_part(0, 6, 1), None);
+        assert_eq!(fill_part(1, 6, 1), Some(0.2));
+        assert_eq!(fill_part(5, 6, 1), Some(1.0));
+        // auto, then off
+        assert_eq!(fill_part(1, 7, 2), None);
+        assert_eq!(fill_part(2, 7, 2), Some(0.2));
+        assert_eq!(fill_part(6, 7, 2), Some(1.0));
+        assert_eq!(fill_part(0, 6, 0), Some(0.0));
+        assert!(["off", "Auto", "default", "none"].iter().all(|w| is_neutral(w)));
+        assert!(!is_neutral("low") && !is_neutral("30"));
+    }
 
     #[test]
     fn acronyms_are_capitals_and_the_rest_is_left_alone() {

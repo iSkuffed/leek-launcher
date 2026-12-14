@@ -49,20 +49,67 @@ pub fn find_exe(home: &Path, hints: &[PathBuf]) -> Option<PathBuf> {
     found.into_iter().next()
 }
 
-/// Starts a script with its output going to `log`. It gets its own
-/// process group, so closing or interrupting the launcher leaves the game be.
-pub fn spawn(script: &Path, args: &[&Path], env: &[(String, String)], log: &Path) -> Result<Child> {
+/// Whether `name` is an executable file in a `PATH` folder.
+pub fn on_path(name: &str) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::env::var_os("PATH").is_some_and(|path| {
+        std::env::split_paths(&path).any(|dir| {
+            dir.join(name)
+                .metadata()
+                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        })
+    })
+}
+
+/// Starts a fresh `path`, keeping the one before as `path.1`.
+pub fn rotate_create(path: &Path) -> std::io::Result<std::fs::File> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    if path.exists() {
+        let mut old = path.as_os_str().to_owned();
+        old.push(".1");
+        std::fs::rename(path, old)?;
+    }
+    std::fs::File::create(path)
+}
+
+/// Starts a script with its output going to `log`, and its stderr to
+/// `stderr` instead when given (rotated, see `rotate_create`). `gamemode`
+/// runs it under `gamemoderun`. It gets its own process group, so closing or
+/// interrupting the launcher leaves the game be.
+pub fn spawn(
+    script: &Path,
+    args: &[&Path],
+    env: &[(String, String)],
+    log: &Path,
+    gamemode: bool,
+    stderr: Option<&Path>,
+) -> Result<Child> {
     if let Some(dir) = log.parent() {
         std::fs::create_dir_all(dir)?;
     }
     let out = std::fs::File::create(log).with_context(|| format!("creating {}", log.display()))?;
-    Command::new("bash")
+    let err = match stderr {
+        Some(path) => {
+            rotate_create(path).with_context(|| format!("creating {}", path.display()))?
+        }
+        None => out.try_clone()?,
+    };
+    let mut command = if gamemode {
+        let mut command = Command::new("gamemoderun");
+        command.arg("bash");
+        command
+    } else {
+        Command::new("bash")
+    };
+    command
         .arg(script)
         .args(args)
         .envs(env.iter().map(|(k, v)| (k, v)))
         .stdin(Stdio::null())
-        .stdout(out.try_clone()?)
-        .stderr(out)
+        .stdout(out)
+        .stderr(err)
         .process_group(0)
         .spawn()
         .with_context(|| format!("starting {}", script.display()))
@@ -131,12 +178,40 @@ mod tests {
         .unwrap();
         let env = [("LARP_REFLEX".to_owned(), "boost".to_owned())];
         let log = dir.join("play.log");
-        let status = spawn(&script, &[Path::new("game.exe")], &env, &log)
+        let status = spawn(&script, &[Path::new("game.exe")], &env, &log, false, None)
             .unwrap()
             .wait()
             .unwrap();
         assert_eq!(status.code(), Some(3));
         assert_eq!(tail(&log, 2), "got boost game.exe\noops");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn stderr_goes_to_its_own_log_and_the_last_one_is_kept() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("scratch/test-crash-log");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("run.sh");
+        std::fs::write(&script, "echo out; echo \"err $1\" >&2\n").unwrap();
+        let (log, crash) = (dir.join("play.log"), dir.join("sub/stderr-x.log"));
+        for run in ["one", "two"] {
+            let args = [Path::new(run)];
+            spawn(&script, &args, &[], &log, false, Some(&crash))
+                .unwrap()
+                .wait()
+                .unwrap();
+        }
+        let read = |p: &Path| std::fs::read_to_string(p).unwrap();
+        assert_eq!(read(&log), "out\n");
+        assert_eq!(read(&crash), "err two\n");
+        assert_eq!(read(&dir.join("sub/stderr-x.log.1")), "err one\n");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn gamemoderun_is_found_only_when_it_is_on_the_path() {
+        assert!(on_path("bash"));
+        assert!(!on_path("no-such-program-here"));
     }
 }

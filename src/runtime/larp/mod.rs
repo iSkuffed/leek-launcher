@@ -144,15 +144,10 @@ pub fn releases() -> Result<Vec<Asset>> {
     net::releases(REPO, is_linux_package)
 }
 
-/// A build's own launch scripts, best first. They know the game's path and
-/// what the build needs set (`launch-gta6-larp.sh` also keeps Wine's stderr),
-/// so they are asked for nothing. `linux/run.sh` is LARP's and takes the
-/// game's path.
-const SCRIPTS: [&str; 3] = [
-    "launch-optimized.sh",
-    "linux/launch-gta6-larp.sh",
-    "linux/run.sh",
-];
+/// A build's own launch scripts, best first. `launch-gta6-larp.sh` knows the
+/// game's path and what the build needs set; `linux/run.sh` is LARP's and
+/// takes the game's path.
+const SCRIPTS: [&str; 2] = ["linux/launch-gta6-larp.sh", "linux/run.sh"];
 
 /// The script that starts the game in `dir`.
 pub fn launch_script(dir: &Path) -> PathBuf {
@@ -163,12 +158,32 @@ pub fn launch_script(dir: &Path) -> PathBuf {
         .unwrap_or_else(|| dir.join("linux/run.sh"))
 }
 
+/// Where a build's stderr is kept: `stderr-<folder name>.log` in LARP's data folder.
+pub fn crash_log(dir: &Path, data_home: &Path) -> PathBuf {
+    let name = dir.file_name().unwrap_or_default().to_string_lossy();
+    data_home.join(format!("stderr-{name}.log"))
+}
+
 /// What `play` starts: `bash script args`, with `env` added to the launcher's.
 pub fn plan<'a>(
     dir: &Path,
     game_exe: &'a Path,
     entry: &Entry,
     data: Option<&Path>,
+) -> Plan<'a> {
+    let file = env::linux_env();
+    let home = data.map_or_else(|| env::data_home(&file), Path::to_owned);
+    plan_with(dir, game_exe, entry, data, &file, &home, game::on_path("gamemoderun"))
+}
+
+fn plan_with<'a>(
+    dir: &Path,
+    game_exe: &'a Path,
+    entry: &Entry,
+    data: Option<&Path>,
+    linux_env: &Vars,
+    data_home: &Path,
+    gamemode_installed: bool,
 ) -> Plan<'a> {
     let script = launch_script(dir);
     // a build's own script sets VISE's override itself, as it sets the rest
@@ -178,9 +193,13 @@ pub fn plan<'a>(
             vise::state(&dir.join("bin")),
             vise::State::Installed { enabled: true, .. }
         );
+    let added = environment(entry, linux_env, vise, data);
     Plan {
         args: if direct { vec![game_exe] } else { Vec::new() },
-        env: environment(entry, vise, data),
+        env: added.env,
+        overlay: added.overlay,
+        gamemode: gamemode_installed && !entry.no_gamemode,
+        crash_log: (!entry.no_crash_log).then(|| crash_log(dir, data_home)),
         script,
     }
 }
@@ -188,17 +207,17 @@ pub fn plan<'a>(
 /// LARP's first-time setup, `linux/setup.sh`. `data` is set when LARP's data
 /// folder is not the usual one.
 pub fn setup(dir: &Path, entry: &Entry, data: Option<&Path>, log: &Path) -> Result<Child> {
-    let env = environment(entry, false, data);
-    game::spawn(&dir.join("linux/setup.sh"), &[], &env, log)
+    let env = environment(entry, &env::linux_env(), false, data).env;
+    game::spawn(&dir.join("linux/setup.sh"), &[], &env, log, false, None)
 }
 
-fn environment(entry: &Entry, vise: bool, data: Option<&Path>) -> Vec<(String, String)> {
+fn environment(entry: &Entry, linux_env: &Vars, vise: bool, data: Option<&Path>) -> env::Added {
     let overrides = std::env::var("WINEDLLOVERRIDES").ok();
-    let mut env = env::launch_env(&entry.launch, &entry.custom, vise, overrides.as_deref());
+    let mut added = env::launch_env(&entry.launch, &entry.custom, linux_env, vise, overrides.as_deref());
     if let Some(data) = data {
-        env.push(("LARP_LINUX_DATA".to_owned(), data.display().to_string()));
+        added.env.push(("LARP_LINUX_DATA".to_owned(), data.display().to_string()));
     }
-    env
+    added
 }
 
 /// Whether any process is running `larp.exe`, started by us or not.
@@ -306,19 +325,41 @@ mod tests {
         let run = dir.join("linux/run.sh");
         let game = Path::new("/g/game.exe");
         let entry = Entry::default();
+        let plan = |entry: &Entry, gamemode| {
+            plan_with(&dir, game, entry, None, &Vars::new(), Path::new("/data"), gamemode)
+        };
         // only run.sh: it gets the game's path
         assert_eq!(launch_script(&dir), run);
-        assert_eq!(plan(&dir, game, &entry, None).args, [game]);
+        assert_eq!(plan(&entry, false).args, [game]);
         let gta = dir.join("linux/launch-gta6-larp.sh");
         std::fs::write(&gta, "").unwrap();
         assert_eq!(launch_script(&dir), gta);
         // the build's script knows the game itself
-        assert!(plan(&dir, game, &entry, None).args.is_empty());
-        let optimized = dir.join("launch-optimized.sh");
-        std::fs::write(&optimized, "").unwrap();
-        assert_eq!(launch_script(&dir), optimized);
+        assert!(plan(&entry, false).args.is_empty());
         // nothing at all: the old answer, run.sh
         assert_eq!(launch_script(&dir.join("nowhere")), dir.join("nowhere/linux/run.sh"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn gamemode_and_the_crash_log_follow_their_switches() {
+        let dir = scratch("test-wrappers");
+        fake_larp(&dir, 1);
+        let game = Path::new("/g/game.exe");
+        let mut entry = Entry::default();
+        let plan = |entry: &Entry, gamemode| {
+            plan_with(&dir, game, entry, None, &Vars::new(), Path::new("/data"), gamemode)
+        };
+        let log = Path::new("/data/stderr-test-wrappers.log");
+        let on = plan(&entry, true);
+        assert!(on.gamemode);
+        assert_eq!(on.crash_log.as_deref(), Some(log));
+        // not installed: no wrapper, whatever the switch
+        assert!(!plan(&entry, false).gamemode);
+        entry.no_gamemode = true;
+        entry.no_crash_log = true;
+        let off = plan(&entry, true);
+        assert!(!off.gamemode && off.crash_log.is_none());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

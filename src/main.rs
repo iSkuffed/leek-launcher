@@ -20,13 +20,23 @@ fn print_launch(dir: &std::path::Path, data: Option<&std::path::Path>) -> anyhow
     let dir = entry.dir.as_deref().context("no runtime folder is set")?;
     let exe = config.game_exe.as_deref().context("no game is set")?;
     let plan = config.runtime.plan(dir, exe, entry, data)?;
-    print!("bash {}", plan.script.display());
+    print!("{}bash {}", if plan.gamemode { "gamemoderun " } else { "" }, plan.script.display());
     for arg in &plan.args {
         print!(" {}", arg.display());
     }
-    println!("\nadded to the environment:");
+    match &plan.crash_log {
+        Some(log) => println!("\nstderr kept in {} (the last one as .1)", log.display()),
+        None => println!("\nstderr goes to the launcher's log"),
+    }
+    println!("added to the environment:");
     for (name, value) in &plan.env {
         println!("  {name}={value}");
+    }
+    if !plan.overlay.is_empty() {
+        println!("set in a copy of linux.env (it would win over the environment):");
+        for (name, value) in &plan.overlay {
+            println!("  {name}={value}");
+        }
     }
     Ok(())
 }

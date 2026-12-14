@@ -1,7 +1,7 @@
 //! Game Settings: LARP's `settings.ini`, one tab for each of its sections.
 
 use super::{Action, App, MenuRow, PickFor, short};
-use crate::style::{Control, Event, shown};
+use crate::style::{self, Control, Event, shown};
 use launcher::runtime::larp::{
     env,
     ini::{self, Doc, Item, Kind},
@@ -119,7 +119,12 @@ impl App {
                     (_, Some((_, (set, env::Source::Launcher)))) => {
                         Control::Info(format!("{} · Launch Options", shown(set)))
                     }
-                    (Kind::Slider(c), _) => Control::Slider { index, len: c.len(), text: value },
+                    (Kind::Slider(c), _) => Control::Slider {
+                        index,
+                        len: c.len(),
+                        empty: usize::from(c.first().is_some_and(|first| style::is_neutral(first))),
+                        text: value,
+                    },
                     (Kind::Pick(_) | Kind::Folder, _) => Control::Pick(value),
                     (Kind::Unknown, _) => Control::Info(value),
                 };

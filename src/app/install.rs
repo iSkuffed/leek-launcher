@@ -23,6 +23,8 @@ pub(super) enum Row {
     Setup,
     Vise,
     ViseSwitch,
+    /// The script at this place in the build's list.
+    Script(usize),
     UpdateCheck,
     UpdateOnStart,
 }
@@ -312,6 +314,21 @@ impl App {
                 "Switches VISE off without removing anything, by renaming its xinput1_4.dll.",
             ));
         }
+        if let Some(bin) = self.larp_bin() {
+            rows.extend(vise::scripts(&bin).into_iter().enumerate().map(|(n, script)| {
+                let mut row = row(
+                    Row::Script(n),
+                    &format!("Script: {}", script.name),
+                    Control::Pick(if script.enabled { "on" } else { "off" }.to_owned()),
+                    if script.about.is_empty() { "A VISE Luau script." } else { &script.about },
+                );
+                row.footnote = format!(
+                    "Switching renames {0}.luau and {0}.luau.off in the build's bin/scripts. VISE reads scripts when the game starts.",
+                    script.name
+                );
+                row
+            }));
+        }
         if update::PACKAGED.is_none() {
             let mut check = row(
                 Row::UpdateCheck,
@@ -418,6 +435,16 @@ impl App {
                     && let Err(error) = vise::set_enabled(&bin, !enabled)
                 {
                     self.message = format!("VISE: {error:#}");
+                }
+            }
+            (Row::Script(n), _) => {
+                if self.game_running() {
+                    self.message = "Close the game first.".to_owned();
+                } else if let Some(bin) = self.larp_bin()
+                    && let Some(script) = vise::scripts(&bin).get(n)
+                    && let Err(error) = vise::set_script(&bin, &script.name, !script.enabled)
+                {
+                    self.message = format!("Script: {error:#}");
                 }
             }
             (_, Event::Step(_) | Event::Set(_)) => {}

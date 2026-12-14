@@ -72,6 +72,10 @@ enum Action {
     Launch(usize),
     /// The custom launch options editor.
     Custom,
+    /// The editor for one variable's text value.
+    Var(String),
+    GameMode,
+    CrashLog,
     Install(install::Row),
 }
 
@@ -333,6 +337,10 @@ impl App {
             Action::Launch(option) => self.change_option(*option, event),
             Action::Custom if matches!(event, Event::Activate) => self.custom = Some(options::Editor::default()),
             Action::Custom => {}
+            Action::Var(name) if matches!(event, Event::Activate) => self.edit_var(name),
+            Action::Var(_) => {}
+            Action::GameMode => self.toggle_wrapper(false),
+            Action::CrashLog => self.toggle_wrapper(true),
             Action::Install(row) => self.change_install(*row, event),
         }
     }
@@ -410,6 +418,8 @@ impl App {
                 let by = if nav == Nav::PagePrev { PAGES.len() - 1 } else { 1 };
                 return self.go(PAGES[(self.page_entry() + by) % PAGES.len()].0);
             }
+            // LB and RB lead back into the page, and turn its tab
+            Nav::TabPrev | Nav::TabNext if self.side.is_some() => self.side = None,
             _ if self.side.is_some() => return self.in_sidebar(nav),
             _ => {}
         }
@@ -855,6 +865,15 @@ impl eframe::App for App {
                 }
             });
 
+        // the page dims while the sidebar has the focus
+        let dim = ctx.animate_bool_with_time("sidebar-dim".into(), self.side.is_some(), 0.12);
+        if dim > 0.0 {
+            ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, "dim".into())).rect_filled(
+                sky,
+                0.0,
+                egui::Color32::from_black_alpha((170.0 * dim) as u8),
+            );
+        }
         self.custom_editor(ctx);
         self.chrome.show(ctx);
 

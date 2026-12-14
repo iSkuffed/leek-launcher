@@ -86,7 +86,7 @@ mod tests {
 
     #[test]
     fn left_leaves_the_page_only_from_the_leftmost_value() {
-        let slider = |index| Control::Slider { index, len: 6, text: String::new() };
+        let slider = |index| Control::Slider { index, len: 6, empty: 0, text: String::new() };
         assert!(leaves_page(Nav::Left, None));
         assert!(leaves_page(Nav::Left, Some(&Control::Info(String::new()))));
         assert!(leaves_page(Nav::Left, Some(&slider(Some(0)))));

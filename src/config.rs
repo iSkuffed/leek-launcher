@@ -31,6 +31,9 @@ pub struct Entry {
     pub launch: Vars,
     /// Any other environment variables for the game: the player's own.
     pub custom: Vars,
+    /// Both are on unless switched off here.
+    pub no_gamemode: bool,
+    pub no_crash_log: bool,
 }
 
 static EMPTY: Entry = Entry {
@@ -39,6 +42,8 @@ static EMPTY: Entry = Entry {
     prerelease: false,
     launch: BTreeMap::new(),
     custom: BTreeMap::new(),
+    no_gamemode: false,
+    no_crash_log: false,
 };
 
 impl Config {

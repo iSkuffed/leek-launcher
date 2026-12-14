@@ -4,14 +4,23 @@
 use super::{Action, App, MenuRow};
 use crate::style::{self, Control, Event, shown};
 use eframe::egui::{self, Color32, Frame, Key, Margin, RichText, TextEdit, vec2};
-use launcher::runtime::{
-    Vars,
-    larp::env::{self, LAUNCH_OPTIONS, LaunchOption},
+use launcher::{
+    game,
+    runtime::{
+        Vars,
+        larp::env::{self, LAUNCH_OPTIONS, LaunchOption},
+    },
 };
 
 /// Ordered amounts get a slider, names a picker.
 fn is_amount(option: &LaunchOption) -> bool {
     matches!(option.env, "LARP_FRAME_GENERATION" | "LARP_FRAME_RATE")
+}
+
+/// Whether a launch option's row is left out: the frame generator means
+/// nothing while frame generation is off.
+fn is_hidden(var: &str, generation: Option<&str>) -> bool {
+    var == "LARP_FRAME_GENERATOR" && generation.is_some_and(|g| g.eq_ignore_ascii_case("off"))
 }
 
 impl App {
@@ -20,49 +29,121 @@ impl App {
         env::effective(var, &Vars::new(), &self.linux_env, &self.data_home)
     }
 
+    /// The value LL sets for `var`, if it does: a launch option or a custom one.
+    fn set_here(&self, var: &str) -> Option<&String> {
+        let entry = self.config.entry();
+        entry.launch.get(var).or_else(|| entry.custom.get(var))
+    }
+
+    /// The row's text: what LL sets, else what the game gets without LL and
+    /// who sets it.
+    fn value_text(chosen: Option<&String>, fallback: &Option<(String, env::Source)>) -> String {
+        match (chosen, fallback) {
+            (Some(value), _) => shown(value),
+            (None, Some((value, source))) => shown(&format!("{value} ({})", source.tag())),
+            (None, None) => "Auto".to_owned(),
+        }
+    }
+
+    /// The row's side note: where the value comes from and how to get back to linux.env's.
+    fn source_note(&self, var: &str, fallback: &Option<(String, env::Source)>) -> String {
+        let file = self.linux_env.get(var).filter(|v| !v.is_empty());
+        match (self.set_here(var), fallback, file) {
+            (Some(_), _, Some(file)) => format!("Set in Leek Launcher. linux.env has {file}; reset to get that back."),
+            (Some(_), Some((value, source)), None) => format!("Set in Leek Launcher. Without it: {value}, from {}.", source.name()),
+            (Some(_), None, None) => "Set in Leek Launcher. Nothing else sets it.".to_owned(),
+            (None, Some((value, source)), _) => format!("Now: {value}, from {}.", source.name()),
+            (None, None, _) => "Nothing sets it, so LARP and your game settings decide.".to_owned(),
+        }
+    }
+
     pub(super) fn option_rows(&self) -> Vec<MenuRow> {
-        let mut rows: Vec<MenuRow> = LAUNCH_OPTIONS
-            .iter()
-            .enumerate()
-            .map(|(n, option)| {
-                let chosen = self.config.entry().launch.get(option.env);
-                let fallback = self.without_launcher(option.env);
-                let text = match (chosen, &fallback) {
-                    (Some(value), _) => shown(value),
-                    (None, Some((value, _))) => shown(&format!("auto ({value})")),
-                    (None, None) => "Auto".to_owned(),
+        let entry = self.config.entry();
+        let toggle = |action, label: &str, off: bool, about: &str, footnote: String| MenuRow {
+            action,
+            label: label.to_owned(),
+            control: Control::Pick(if off { "off" } else { "on" }.to_owned()),
+            about: about.to_owned(),
+            warning: None,
+            flag: false,
+            footnote,
+        };
+        let mut gamemode = toggle(
+            Action::GameMode,
+            "GameMode",
+            entry.no_gamemode,
+            "Runs the game under Feral GameMode (gamemoderun), which asks the system for its performance settings while the game runs.",
+            "Applies on next launch.".to_owned(),
+        );
+        if !game::on_path("gamemoderun") {
+            gamemode.control = Control::Info("not installed".to_owned());
+            gamemode.warning = Some("gamemoderun was not found. Install GameMode (the gamemode package) and this switch works.".to_owned());
+            gamemode.flag = true;
+        }
+        let crash = toggle(
+            Action::CrashLog,
+            "Save crash log",
+            entry.no_crash_log,
+            "Keeps what the game process writes to stderr (Wine and vkd3d-proton report a GPU hang there) in LARP's data folder as stderr-<build folder>.log. The previous run's log is kept as .1. A build script that keeps its own stderr leaves this one nearly empty.",
+            "Applies on next launch.".to_owned(),
+        );
+        let mut rows = vec![gamemode, crash];
+        let generation = env::effective("LARP_FRAME_GENERATION", &entry.launch, &self.linux_env, &self.data_home);
+        let hidden = generation.as_ref().map(|(value, _)| value.as_str());
+        rows.extend(LAUNCH_OPTIONS.iter().enumerate().filter(|(_, o)| !is_hidden(o.env, hidden)).map(|(n, option)| {
+            let chosen = entry.launch.get(option.env);
+            let fallback = self.without_launcher(option.env);
+            let text = Self::value_text(chosen, &fallback);
+            let (action, control) = if option.values.is_empty() {
+                (
+                    Action::Var(option.env.to_owned()),
+                    Control::Button { value: text, action: "EDIT".to_owned() },
+                )
+            } else if is_amount(option) {
+                // step 0 is "auto"; an "off" after it is empty too
+                let empty = 1 + usize::from(style::is_neutral(option.values[0]));
+                let index = match chosen {
+                    None => Some(0),
+                    Some(v) => option.values.iter().position(|c| c == v).map(|i| i + 1),
                 };
-                let control = if is_amount(option) {
-                    // step 0 is "auto"
-                    let index = match chosen {
-                        None => Some(0),
-                        Some(v) => option.values.iter().position(|c| c == v).map(|i| i + 1),
-                    };
-                    Control::Slider {
-                        index,
-                        len: option.values.len() + 1,
-                        text,
-                    }
-                } else {
-                    Control::Pick(text)
-                };
-                let auto = match &fallback {
-                    Some((value, source)) => format!("Auto here: {value}, from {}.", source.name()),
-                    None => "Auto here: nothing is set, so LARP and your game settings decide."
-                        .to_owned(),
-                };
-                MenuRow {
-                    action: Action::Launch(n),
-                    label: option.label.to_owned(),
-                    control,
-                    about: option.about.to_owned(),
-                    warning: None,
-                    flag: false,
-                    footnote: format!("{auto}\nApplies on next launch.\nVariable: {}", option.env),
-                }
-            })
-            .collect();
-        let custom = &self.config.entry().custom;
+                (
+                    Action::Launch(n),
+                    Control::Slider { index, len: option.values.len() + 1, empty, text },
+                )
+            } else {
+                (Action::Launch(n), Control::Pick(text))
+            };
+            MenuRow {
+                action,
+                label: option.label.to_owned(),
+                control,
+                about: option.about.to_owned(),
+                warning: None,
+                flag: false,
+                footnote: format!(
+                    "{}\nApplies on next launch.\nVariable: {}",
+                    self.source_note(option.env, &fallback),
+                    option.env
+                ),
+            }
+        }));
+        // what linux.env sets that has no row of its own
+        rows.extend(env::extra_names(&self.linux_env).into_iter().map(|name| {
+            let fallback = self.without_launcher(name);
+            MenuRow {
+                action: Action::Var(name.to_owned()),
+                label: name.to_owned(),
+                control: Control::Button {
+                    value: Self::value_text(self.set_here(name), &fallback),
+                    action: "EDIT".to_owned(),
+                },
+                about: "Set by your linux.env. Change it here and the launcher passes your value on top of it; linux.env is not edited.".to_owned(),
+                warning: None,
+                flag: false,
+                footnote: format!("{}\nApplies on next launch.", self.source_note(name, &fallback)),
+            }
+        }));
+        let custom = &entry.custom;
         let list: Vec<String> = custom.iter().map(|(k, v)| format!("{k}={v}")).collect();
         rows.push(MenuRow {
             action: Action::Custom,
@@ -77,6 +158,23 @@ impl App {
             footnote: format!("Applies on next launch.\n{}", list.join("\n")),
         });
         rows
+    }
+
+    /// Opens the editor for the text value of `var`.
+    pub(super) fn edit_var(&mut self, var: &str) {
+        let value = self
+            .set_here(var)
+            .cloned()
+            .or_else(|| self.without_launcher(var).map(|(v, _)| v))
+            .unwrap_or_default();
+        self.custom = Some(Editor { only: Some(var.to_owned()), value, ..Editor::default() });
+    }
+
+    pub(super) fn toggle_wrapper(&mut self, crash_log: bool) {
+        let entry = self.config.entry_mut();
+        let flag = if crash_log { &mut entry.no_crash_log } else { &mut entry.no_gamemode };
+        *flag = !*flag;
+        self.save_config();
     }
 
     pub(super) fn change_option(&mut self, n: usize, event: Event) {
@@ -113,6 +211,8 @@ impl App {
 /// The custom options editor's own state: the entry being added.
 #[derive(Default)]
 pub(super) struct Editor {
+    /// Editing this one variable's value rather than the custom list.
+    only: Option<String>,
     name: String,
     value: String,
     error: String,
@@ -127,13 +227,58 @@ impl App {
             return;
         };
         let (mut changed, mut done) = (false, false);
-        let custom = &mut self.config.entry_mut().custom;
+        let entry = self.config.entry_mut();
+        let (custom, launch) = (&mut entry.custom, &mut entry.launch);
         let frame = Frame::NONE
             .fill(Color32::from_rgba_unmultiplied(24, 10, 32, 245))
             .corner_radius(4)
             .inner_margin(Margin::same(20));
         let modal = egui::Modal::new("custom-options".into()).frame(frame).show(ctx, |ui| {
             ui.set_width(620.0);
+            if let Some(name) = editor.only.clone() {
+                let option = LAUNCH_OPTIONS.iter().find(|o| o.env == name);
+                ui.label(RichText::new(name.to_uppercase()).font(style::head(30.0)));
+                let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 3.0), egui::Sense::hover());
+                ui.painter().rect_filled(rect, 0.0, style::PINK);
+                ui.add_space(8.0);
+                let field = ui.add(TextEdit::singleline(&mut editor.value).desired_width(580.0));
+                if !std::mem::replace(&mut editor.asked, true) {
+                    field.request_focus();
+                }
+                let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                ui.add_space(8.0);
+                let button = |ui: &mut egui::Ui, text: &str| {
+                    ui.button(RichText::new(text).font(style::head(20.0))).clicked()
+                };
+                ui.horizontal(|ui| {
+                    if button(ui, "SET") || enter {
+                        let ok = match option {
+                            Some(o) => env::check_value(o, &editor.value)
+                                .then_some(())
+                                .ok_or_else(|| "That is not a value this variable takes.".to_owned()),
+                            None => env::check_custom(&name, &editor.value),
+                        };
+                        match ok {
+                            Ok(()) => {
+                                let map = if option.is_some() { &mut *launch } else { &mut *custom };
+                                map.insert(name.clone(), editor.value.clone());
+                                (changed, done) = (true, true);
+                            }
+                            Err(error) => editor.error = error,
+                        }
+                    }
+                    if button(ui, "RESET TO LINUX.ENV") {
+                        launch.remove(&name);
+                        custom.remove(&name);
+                        (changed, done) = (true, true);
+                    }
+                    done |= button(ui, "CANCEL");
+                });
+                if !editor.error.is_empty() {
+                    ui.label(RichText::new(&editor.error).color(style::WARN));
+                }
+                return;
+            }
             ui.label(RichText::new("CUSTOM LAUNCH OPTIONS").font(style::head(30.0)));
             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 3.0), egui::Sense::hover());
             ui.painter().rect_filled(rect, 0.0, style::PINK);
@@ -207,5 +352,18 @@ impl App {
         if !(done || modal.should_close()) {
             self.custom = Some(editor);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_hidden;
+
+    #[test]
+    fn the_generator_row_shows_only_while_frame_generation_is_on() {
+        assert!(is_hidden("LARP_FRAME_GENERATOR", Some("off")));
+        assert!(!is_hidden("LARP_FRAME_GENERATOR", Some("2x")));
+        assert!(!is_hidden("LARP_FRAME_GENERATOR", None));
+        assert!(!is_hidden("LARP_REFLEX", Some("off")));
     }
 }

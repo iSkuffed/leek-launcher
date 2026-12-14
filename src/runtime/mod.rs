@@ -20,6 +20,12 @@ pub struct Plan<'a> {
     pub script: PathBuf,
     pub args: Vec<&'a Path>,
     pub env: Vec<(String, String)>,
+    /// Set over the player's `linux.env`, which would win over `env`.
+    pub overlay: Vars,
+    /// Run under `gamemoderun`.
+    pub gamemode: bool,
+    /// Where the game's stderr is kept.
+    pub crash_log: Option<PathBuf>,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -133,8 +139,14 @@ impl Runtime {
         data: Option<&Path>,
         log: &Path,
     ) -> Result<Child> {
-        let plan = self.plan(dir, game_exe, entry, data)?;
-        game::spawn(&plan.script, &plan.args, &plan.env, log)
+        let mut plan = self.plan(dir, game_exe, entry, data)?;
+        if !plan.overlay.is_empty() {
+            let kept = log.parent().unwrap_or(Path::new("."));
+            let config = larp::env::write_overlay(kept, &plan.overlay)?;
+            plan.env.push(("LARP_LINUX_CONFIG".to_owned(), config.display().to_string()));
+        }
+        let crash = plan.crash_log.as_deref();
+        game::spawn(&plan.script, &plan.args, &plan.env, log, plan.gamemode, crash)
     }
 
     pub fn setup(
