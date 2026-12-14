@@ -102,9 +102,11 @@ impl App {
             } else if is_amount(option) {
                 // step 0 is "auto"; an "off" after it is empty too
                 let empty = 1 + usize::from(style::is_neutral(option.values[0]));
+                // unset here: the bar shows what linux.env gives the game
+                let at = |v: &String| option.values.iter().position(|c| c == v).map(|i| i + 1);
                 let index = match chosen {
-                    None => Some(0),
-                    Some(v) => option.values.iter().position(|c| c == v).map(|i| i + 1),
+                    None => Some(fallback.as_ref().and_then(|(v, _)| at(v)).unwrap_or(0)),
+                    Some(v) => at(v),
                 };
                 (
                     Action::Launch(n),

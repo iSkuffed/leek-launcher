@@ -337,7 +337,7 @@ pub fn row(
                 painter,
                 area.center(),
                 Align2::CENTER_CENTER,
-                text,
+                &shown(text),
                 body(15.0),
                 ink,
                 area.width() - 56.0,
