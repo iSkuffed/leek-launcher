@@ -27,6 +27,7 @@ impl Chrome {
     /// Once a frame, after the pages: the limits, the buttons and the edges.
     pub fn show(&mut self, ctx: &egui::Context) {
         self.limit_size(ctx);
+        zoom_to_fit(ctx);
         let screen = ctx.content_rect();
         buttons(ctx, screen);
         edges(ctx, screen);
@@ -57,6 +58,28 @@ impl Chrome {
         {
             ctx.send_viewport_cmd(ViewportCommand::InnerSize(size.min(max)));
         }
+    }
+}
+
+/// The window size the layout is drawn for. A larger window zooms the whole
+/// UI up evenly (sidebar, text, pictures), by the smaller of the two ratios;
+/// a smaller one keeps zoom 1.
+const DESIGN: egui::Vec2 = vec2(1280.0, 800.0);
+const MAX_ZOOM: f32 = 3.0;
+
+fn zoom_to_fit(ctx: &egui::Context) {
+    // the window in unzoomed points; the rect and its pixels_per_point come
+    // from the same frame's input, so a zoom change can't feed back into it
+    let (size, ppp, native) = ctx.input(|i| {
+        (i.content_rect().size(), i.pixels_per_point(), i.viewport().native_pixels_per_point)
+    });
+    let Some(native) = native else {
+        return;
+    };
+    let fit = size * ppp / native / DESIGN;
+    let zoom = fit.x.min(fit.y).clamp(1.0, MAX_ZOOM);
+    if (zoom - ctx.zoom_factor()).abs() > 0.01 {
+        ctx.set_zoom_factor(zoom);
     }
 }
 

@@ -153,9 +153,13 @@ impl App {
     }
 
     pub(super) fn front(&mut self, ui: &mut egui::Ui) {
+        // a wide window centres the page rather than stretching the card
+        const WIDTH: f32 = 1000.0;
         let full = ui.available_size();
-        let left = (full.x * 0.44).clamp(300.0, 420.0);
+        let width = full.x.min(WIDTH);
+        let left = (width * 0.44).clamp(300.0, 420.0);
         ui.horizontal_top(|ui| {
+            ui.add_space((full.x - width) / 2.0);
             ui.vertical(|ui| {
                 ui.set_width(left);
                 ui.add_space(full.y * 0.14);
@@ -175,6 +179,7 @@ impl App {
             });
             ui.add_space(24.0);
             ui.vertical(|ui| {
+                ui.set_max_width(width - left - 24.0);
                 // below the window buttons
                 ui.add_space(40.0);
                 self.card(ui);
