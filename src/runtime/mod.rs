@@ -3,7 +3,7 @@
 
 pub mod larp;
 
-use crate::net::Asset;
+use crate::{config::Entry, game, net::Asset};
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -14,6 +14,13 @@ use std::{
 
 /// Environment variables by name.
 pub type Vars = BTreeMap<String, String>;
+
+/// A script to run: `bash script args`, with `env` added to the environment.
+pub struct Plan<'a> {
+    pub script: PathBuf,
+    pub args: Vec<&'a Path>,
+    pub env: Vec<(String, String)>,
+}
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -104,29 +111,41 @@ impl Runtime {
         }
     }
 
+    /// What `play` would run, without running it.
+    pub fn plan<'a>(
+        self,
+        dir: &Path,
+        game_exe: &'a Path,
+        entry: &Entry,
+        data: Option<&Path>,
+    ) -> Result<Plan<'a>> {
+        match self {
+            Self::Larp => Ok(larp::plan(dir, game_exe, entry, data)),
+            Self::Vodka => bail!(SOON),
+        }
+    }
+
     pub fn play(
         self,
         dir: &Path,
         game_exe: &Path,
-        launch: &Vars,
+        entry: &Entry,
         data: Option<&Path>,
         log: &Path,
     ) -> Result<Child> {
-        match self {
-            Self::Larp => larp::play(dir, game_exe, launch, data, log),
-            Self::Vodka => bail!(SOON),
-        }
+        let plan = self.plan(dir, game_exe, entry, data)?;
+        game::spawn(&plan.script, &plan.args, &plan.env, log)
     }
 
     pub fn setup(
         self,
         dir: &Path,
-        launch: &Vars,
+        entry: &Entry,
         data: Option<&Path>,
         log: &Path,
     ) -> Result<Child> {
         match self {
-            Self::Larp => larp::setup(dir, launch, data, log),
+            Self::Larp => larp::setup(dir, entry, data, log),
             Self::Vodka => bail!(SOON),
         }
     }

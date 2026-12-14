@@ -2,6 +2,7 @@
 //! work. The pages themselves are in `app/`.
 
 pub mod chrome;
+mod focus;
 mod glyphs;
 mod haze;
 mod install;
@@ -38,6 +39,8 @@ pub struct Options {
     pub config_dir: Option<PathBuf>,
     pub data_dir: Option<PathBuf>,
     pub page: String,
+    /// Dev flag: print what Play would run, and exit.
+    pub print_launch: bool,
     /// Dev flag: show this mode's hints and ignore the pad.
     pub prompts: Option<Mode>,
 }
@@ -48,7 +51,7 @@ pub struct Paths {
     pub share: PathBuf,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Page {
     Play,
     Settings,
@@ -67,6 +70,8 @@ const PAGES: [(Page, &str, &str); 4] = [
 enum Action {
     Setting(String),
     Launch(usize),
+    /// The custom launch options editor.
+    Custom,
     Install(install::Row),
 }
 
@@ -127,6 +132,9 @@ pub struct App {
     /// The runtime's folders found on this machine, newest first.
     builds: Vec<PathBuf>,
     page: Page,
+    /// The sidebar entry that has the focus, when the sidebar has it.
+    side: Option<usize>,
+    custom: Option<options::Editor>,
     tab: usize,
     selected: usize,
     scroll_to_selected: bool,
@@ -193,7 +201,6 @@ impl App {
             "settings" => Page::Settings,
             "options" => Page::Options,
             "install" => Page::Install,
-            _ if config.entry().dir.is_none() && options.page.is_empty() => Page::Install,
             _ => Page::Play,
         };
         let (sender, receiver) = mpsc::channel();
@@ -206,6 +213,8 @@ impl App {
             data_home,
             builds,
             page: Page::Play,
+            side: None,
+            custom: None,
             tab: 0,
             selected: 0,
             scroll_to_selected: false,
@@ -234,6 +243,7 @@ impl App {
 
     fn go(&mut self, page: Page) {
         self.page = page;
+        self.side = None;
         self.tab = 0;
         self.selected = 0;
         self.scroll_to_selected = true;
@@ -321,6 +331,8 @@ impl App {
         match action {
             Action::Setting(key) => self.change_setting(key, event),
             Action::Launch(option) => self.change_option(*option, event),
+            Action::Custom if matches!(event, Event::Activate) => self.custom = Some(options::Editor::default()),
+            Action::Custom => {}
             Action::Install(row) => self.change_install(*row, event),
         }
     }
@@ -364,7 +376,8 @@ impl App {
             }
         }
         for (keys, nav) in [
-            (&[Key::Q, Key::PageUp][..], Nav::TabPrev),
+            (&[Key::Escape][..], Nav::Back),
+            (&[Key::Q, Key::PageUp], Nav::TabPrev),
             (&[Key::E, Key::PageDown], Nav::TabNext),
             (&[Key::ArrowUp], Nav::Up),
             (&[Key::ArrowDown], Nav::Down),
@@ -384,25 +397,57 @@ impl App {
         (navs, used)
     }
 
+    /// The sidebar entry of the page shown.
+    fn page_entry(&self) -> usize {
+        PAGES.iter().position(|p| p.0 == self.page).unwrap_or(0)
+    }
+
     /// What keyboard and pad share: the same action does the same thing.
     fn navigate(&mut self, nav: Nav) {
         match nav {
-            Nav::Page(n) => self.go(PAGES[n].0),
+            Nav::Page(n) => return self.go(PAGES[n].0),
             Nav::PagePrev | Nav::PageNext => {
-                let at = PAGES.iter().position(|p| p.0 == self.page).unwrap_or(0);
                 let by = if nav == Nav::PagePrev { PAGES.len() - 1 } else { 1 };
-                self.go(PAGES[(at + by) % PAGES.len()].0);
+                return self.go(PAGES[(self.page_entry() + by) % PAGES.len()].0);
             }
-            Nav::Back => {
-                if self.page != Page::Play {
-                    self.go(Page::Play);
-                }
-            }
+            _ if self.side.is_some() => return self.in_sidebar(nav),
+            _ => {}
+        }
+        let rows = self.rows();
+        if focus::leaves_page(nav, rows.get(self.selected).map(|r| &r.control)) {
+            self.side = Some(self.page_entry());
+            return;
+        }
+        match nav {
             Nav::Select if self.page == Page::Play => self.play_or_set_up(),
             _ if self.page == Page::Play => {}
             Nav::TabPrev => self.turn_tab(-1),
             Nav::TabNext => self.turn_tab(1),
             Nav::Up | Nav::Down | Nav::Left | Nav::Right | Nav::Select => self.in_rows(nav),
+            _ => {}
+        }
+    }
+
+    /// A press while the sidebar has the focus.
+    fn in_sidebar(&mut self, nav: Nav) {
+        let items = focus::items();
+        let at = self.side.unwrap_or(0).min(items.len() - 1);
+        match focus::in_sidebar(at, items.len(), nav) {
+            focus::Move::To(entry) => self.side = Some(entry),
+            focus::Move::Page => self.side = None,
+            focus::Move::Choose => match items[at] {
+                focus::Item::Page(page) if page == self.page => self.side = None,
+                focus::Item::Page(page) => self.go(page),
+                focus::Item::Runtime(runtime) => self.set_runtime(runtime),
+            },
+            focus::Move::Nothing => {}
+        }
+    }
+
+    fn set_runtime(&mut self, runtime: Runtime) {
+        if runtime != self.config.runtime {
+            self.config.runtime = runtime;
+            self.save_config();
         }
     }
 
@@ -433,6 +478,14 @@ impl App {
 
     /// Keyboard and pad input for this frame.
     fn input(&mut self, ctx: &egui::Context) {
+        if self.custom.is_some() {
+            // the editor's text fields own the keyboard; B closes it
+            let (focused, now) = ctx.input(|i| (i.focused, i.time));
+            if self.pad.poll(focused, self.game_running(), now).contains(&Nav::Back) {
+                self.custom = None;
+            }
+            return;
+        }
         let (mut navs, used_keyboard) = Self::keys(ctx);
         if used_keyboard {
             self.pad.used_keyboard();
@@ -460,13 +513,22 @@ impl App {
             Rect::from_min_max(area.min, pos2(area.right(), y)),
             "sidebar-drag",
         );
-        for (page, icon, label) in PAGES {
+        for (n, (page, icon, label)) in PAGES.into_iter().enumerate() {
             let rect = Rect::from_min_size(pos2(area.left(), y), vec2(area.width(), 46.0));
             let response = ui.interact(rect, ui.id().with(label), Sense::click());
             let painter = ui.painter();
-            let ink = if self.page == page {
+            let current = self.page == page;
+            let ink = if self.side == Some(n) || (current && self.side.is_none()) {
                 style::highlight(painter, rect);
                 style::INK
+            } else if current {
+                // the page shown, while the focus is on another entry
+                painter.rect_filled(
+                    Rect::from_min_size(rect.min, vec2(4.0, rect.height())),
+                    0.0,
+                    style::PINK,
+                );
+                style::TEXT
             } else {
                 if response.hovered() {
                     painter.rect_filled(rect, 0.0, egui::Color32::from_white_alpha(16));
@@ -532,14 +594,20 @@ impl App {
             };
             let response = ui.interact(rect, ui.id().with(runtime.name()), sense);
             let chosen = runtime == self.config.runtime;
+            let focused = self.side.is_some()
+                && self.side == focus::items().iter().position(|i| *i == focus::Item::Runtime(runtime));
+            if focused {
+                style::highlight(ui.painter(), rect);
+            }
             let color = match (chosen, available) {
+                _ if focused => style::INK,
                 (true, _) => style::TEXT,
                 (_, true) => style::DIM,
                 _ => style::DIM.gamma_multiply(0.55),
             };
             let dot = pos2(left + 6.0, rect.center().y);
             if chosen {
-                ui.painter().circle_filled(dot, 4.0, style::PINK);
+                ui.painter().circle_filled(dot, 4.0, if focused { style::INK } else { style::PINK });
             } else {
                 ui.painter()
                     .circle_stroke(dot, 4.0, egui::Stroke::new(1.0_f32, color));
@@ -559,9 +627,8 @@ impl App {
             response.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::WidgetType::RadioButton, available, &label)
             });
-            if response.clicked() && !chosen {
-                self.config.runtime = runtime;
-                self.save_config();
+            if response.clicked() {
+                self.set_runtime(runtime);
             }
             y += 28.0;
         }
@@ -581,11 +648,15 @@ impl App {
                 }
                 ui.add_space(14.0);
             };
-            if self.page == Page::Play {
+            if self.side.is_some() {
+                hint(ui, Prompt::Select, "SELECT");
+                hint(ui, Prompt::Move, "MOVE");
+            } else if self.page == Page::Play {
                 hint(ui, Prompt::Play, "PLAY");
+                hint(ui, Prompt::Back, "SIDEBAR");
             } else {
                 hint(ui, Prompt::Select, "SELECT");
-                hint(ui, Prompt::Back, "BACK");
+                hint(ui, Prompt::Back, "SIDEBAR");
                 if self.tab_names().len() > 1 {
                     hint(ui, Prompt::Tabs, "TAB");
                 }
@@ -681,7 +752,7 @@ impl App {
                         for (n, row) in rows.iter().enumerate() {
                             let selected = n == self.selected;
                             let (response, event) =
-                                style::row(ui, &row.label, &row.control, selected, row.flag);
+                                style::row(ui, &row.label, &row.control, selected && self.side.is_none(), row.flag);
                             if selected && self.scroll_to_selected {
                                 response.scroll_to_me(None);
                             }
@@ -784,6 +855,7 @@ impl eframe::App for App {
                 }
             });
 
+        self.custom_editor(ctx);
         self.chrome.show(ctx);
 
         // the download's percentage, the game's exit and a settings.ini changed by the game

@@ -6,9 +6,10 @@ pub mod ini;
 pub mod vise;
 
 use crate::{
+    config::Entry,
     detect, game,
     net::{self, Asset},
-    runtime::Vars,
+    runtime::{Plan, Vars},
 };
 use anyhow::{Context as _, Result, bail};
 use std::{
@@ -143,32 +144,57 @@ pub fn releases() -> Result<Vec<Asset>> {
     net::releases(REPO, is_linux_package)
 }
 
-/// Starts the game through `linux/run.sh`. `data` is set when LARP's data
-/// folder is not the usual one.
-pub fn play(
-    dir: &Path,
-    game_exe: &Path,
-    launch: &Vars,
-    data: Option<&Path>,
-    log: &Path,
-) -> Result<Child> {
-    let enabled = matches!(
-        vise::state(&dir.join("bin")),
-        vise::State::Installed { enabled: true, .. }
-    );
-    let env = environment(launch, enabled, data);
-    game::spawn(&dir.join("linux/run.sh"), &[game_exe], &env, log)
+/// A build's own launch scripts, best first. They know the game's path and
+/// what the build needs set (`launch-gta6-larp.sh` also keeps Wine's stderr),
+/// so they are asked for nothing. `linux/run.sh` is LARP's and takes the
+/// game's path.
+const SCRIPTS: [&str; 3] = [
+    "launch-optimized.sh",
+    "linux/launch-gta6-larp.sh",
+    "linux/run.sh",
+];
+
+/// The script that starts the game in `dir`.
+pub fn launch_script(dir: &Path) -> PathBuf {
+    SCRIPTS
+        .iter()
+        .map(|script| dir.join(script))
+        .find(|script| script.is_file())
+        .unwrap_or_else(|| dir.join("linux/run.sh"))
 }
 
-/// LARP's first-time setup, `linux/setup.sh`.
-pub fn setup(dir: &Path, launch: &Vars, data: Option<&Path>, log: &Path) -> Result<Child> {
-    let env = environment(launch, false, data);
+/// What `play` starts: `bash script args`, with `env` added to the launcher's.
+pub fn plan<'a>(
+    dir: &Path,
+    game_exe: &'a Path,
+    entry: &Entry,
+    data: Option<&Path>,
+) -> Plan<'a> {
+    let script = launch_script(dir);
+    // a build's own script sets VISE's override itself, as it sets the rest
+    let direct = script.ends_with("linux/run.sh");
+    let vise = direct
+        && matches!(
+            vise::state(&dir.join("bin")),
+            vise::State::Installed { enabled: true, .. }
+        );
+    Plan {
+        args: if direct { vec![game_exe] } else { Vec::new() },
+        env: environment(entry, vise, data),
+        script,
+    }
+}
+
+/// LARP's first-time setup, `linux/setup.sh`. `data` is set when LARP's data
+/// folder is not the usual one.
+pub fn setup(dir: &Path, entry: &Entry, data: Option<&Path>, log: &Path) -> Result<Child> {
+    let env = environment(entry, false, data);
     game::spawn(&dir.join("linux/setup.sh"), &[], &env, log)
 }
 
-fn environment(launch: &Vars, vise: bool, data: Option<&Path>) -> Vec<(String, String)> {
+fn environment(entry: &Entry, vise: bool, data: Option<&Path>) -> Vec<(String, String)> {
     let overrides = std::env::var("WINEDLLOVERRIDES").ok();
-    let mut env = env::launch_env(launch, vise, overrides.as_deref());
+    let mut env = env::launch_env(&entry.launch, &entry.custom, vise, overrides.as_deref());
     if let Some(data) = data {
         env.push(("LARP_LINUX_DATA".to_owned(), data.display().to_string()));
     }
@@ -271,6 +297,29 @@ mod tests {
         );
         assert!(game_hints(&[], &Vars::new(), &home).is_empty());
         std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn the_builds_own_launch_script_is_preferred() {
+        let dir = scratch("test-launch-script");
+        fake_larp(&dir, 1);
+        let run = dir.join("linux/run.sh");
+        let game = Path::new("/g/game.exe");
+        let entry = Entry::default();
+        // only run.sh: it gets the game's path
+        assert_eq!(launch_script(&dir), run);
+        assert_eq!(plan(&dir, game, &entry, None).args, [game]);
+        let gta = dir.join("linux/launch-gta6-larp.sh");
+        std::fs::write(&gta, "").unwrap();
+        assert_eq!(launch_script(&dir), gta);
+        // the build's script knows the game itself
+        assert!(plan(&dir, game, &entry, None).args.is_empty());
+        let optimized = dir.join("launch-optimized.sh");
+        std::fs::write(&optimized, "").unwrap();
+        assert_eq!(launch_script(&dir), optimized);
+        // nothing at all: the old answer, run.sh
+        assert_eq!(launch_script(&dir.join("nowhere")), dir.join("nowhere/linux/run.sh"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

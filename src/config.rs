@@ -29,6 +29,8 @@ pub struct Entry {
     pub prerelease: bool,
     /// Launch options by environment variable name.
     pub launch: Vars,
+    /// Any other environment variables for the game: the player's own.
+    pub custom: Vars,
 }
 
 static EMPTY: Entry = Entry {
@@ -36,6 +38,7 @@ static EMPTY: Entry = Entry {
     install_dir: None,
     prerelease: false,
     launch: BTreeMap::new(),
+    custom: BTreeMap::new(),
 };
 
 impl Config {

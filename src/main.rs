@@ -1,14 +1,34 @@
 mod app;
 mod style;
 
+use anyhow::Context as _;
 use eframe::egui;
 use launcher::{ID, NAME, config::xdg, update};
 use std::path::PathBuf;
 
 fn usage() -> String {
     format!(
-        "{NAME}\n\n  --config-dir <dir>  keep the launcher's config and logs here\n  --data-dir <dir>    use this as LARP's data folder instead of ~/.local/share/larp\n  --page <name>       open on play, settings, options or install\n  --prompts <mode>    show the hints for pad or keyboard, and ignore the pad (for screenshots)"
+        "{NAME}\n\n  --config-dir <dir>  keep the launcher's config and logs here\n  --data-dir <dir>    use this as LARP's data folder instead of ~/.local/share/larp\n  --page <name>       open on play, settings, options or install\n  --print-launch      print what Play would run and its added environment, then exit
+  --prompts <mode>    show the hints for pad or keyboard, and ignore the pad (for screenshots)"
     )
+}
+
+/// What Play would run for the config in `dir`. Starts nothing.
+fn print_launch(dir: &std::path::Path, data: Option<&std::path::Path>) -> anyhow::Result<()> {
+    let (config, _) = launcher::config::load(dir);
+    let entry = config.entry();
+    let dir = entry.dir.as_deref().context("no runtime folder is set")?;
+    let exe = config.game_exe.as_deref().context("no game is set")?;
+    let plan = config.runtime.plan(dir, exe, entry, data)?;
+    print!("bash {}", plan.script.display());
+    for arg in &plan.args {
+        print!(" {}", arg.display());
+    }
+    println!("\nadded to the environment:");
+    for (name, value) in &plan.env {
+        println!("  {name}={value}");
+    }
+    Ok(())
 }
 
 fn main() -> anyhow::Result<()> {
@@ -30,6 +50,7 @@ fn main() -> anyhow::Result<()> {
                     _ => anyhow::bail!("--prompts is pad or keyboard"),
                 })
             }
+            Some("--print-launch") => options.print_launch = true,
             Some("--page") => options.page = value()?.to_string_lossy().into_owned(),
             Some("-h" | "--help") => {
                 println!("{}", usage());
@@ -48,6 +69,9 @@ fn main() -> anyhow::Result<()> {
         share: xdg("XDG_DATA_HOME", ".local/share").join(ID),
     };
 
+    if options.print_launch {
+        return print_launch(&paths.config, options.data_dir.as_deref());
+    }
     let native = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 800.0])

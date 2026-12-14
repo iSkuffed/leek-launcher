@@ -1,7 +1,7 @@
 //! Game Settings: LARP's `settings.ini`, one tab for each of its sections.
 
 use super::{Action, App, MenuRow, PickFor, short};
-use crate::style::{Control, Event};
+use crate::style::{Control, Event, shown};
 use launcher::runtime::larp::{
     env,
     ini::{self, Doc, Item, Kind},
@@ -109,20 +109,30 @@ impl App {
             .filter(|i| &i.section == section)
             .map(|item| {
                 let index = position(&choices(item), &item.value);
-                let control = match &item.kind {
-                    Kind::Slider(c) => Control::Slider { index, len: c.len(), text: item.value.clone() },
-                    Kind::Pick(_) | Kind::Folder => Control::Pick(item.value.clone()),
-                    Kind::Unknown => Control::Info(item.value.clone()),
+                let effective = item.env.as_ref().and_then(|var| {
+                    let launch = &self.config.entry().launch;
+                    Some((var, env::effective(var, launch, &self.linux_env, &self.data_home)?))
+                });
+                let value = shown(&item.value);
+                let control = match (&item.kind, &effective) {
+                    // one place for it: the Launch Options page
+                    (_, Some((_, (set, env::Source::Launcher)))) => {
+                        Control::Info(format!("{} · Launch Options", shown(set)))
+                    }
+                    (Kind::Slider(c), _) => Control::Slider { index, len: c.len(), text: value },
+                    (Kind::Pick(_) | Kind::Folder, _) => Control::Pick(value),
+                    (Kind::Unknown, _) => Control::Info(value),
                 };
                 let mut warnings = Vec::new();
-                if let Some(var) = &item.env
-                    && let Some((value, source)) =
-                        env::effective(var, &self.config.entry().launch, &self.linux_env, &self.data_home)
-                {
-                    warnings.push(format!(
-                        "Ignored for now: {} starts the game with {var}={value}, which wins over this setting.",
-                        capital(source.name())
-                    ));
+                if let Some((var, (value, source))) = &effective {
+                    warnings.push(if *source == env::Source::Launcher {
+                        format!("Set to {} on the Launch Options page, so it is changed there, not here.", shown(value))
+                    } else {
+                        format!(
+                            "Ignored for now: {} starts the game with {var}={value}, which wins over this setting.",
+                            capital(source.name())
+                        )
+                    });
                 }
                 let flag = !warnings.is_empty();
                 if running {
@@ -131,7 +141,7 @@ impl App {
                             .to_owned(),
                     );
                 }
-                let mut about = item.about.clone();
+                let mut about = shown(&item.about);
                 if item.kind == Kind::Folder {
                     about.push_str("\n\nPress Enter to choose a folder, ← → for the default.");
                 }
@@ -145,7 +155,7 @@ impl App {
                     } else {
                         c.join(", ")
                     };
-                    footnote.push_str(&format!("\nValues: {list}"));
+                    footnote.push_str(&format!("\nValues: {}", shown(&list)));
                 }
                 footnote.push_str(&format!("\nKey: {}", item.key));
                 if !section_about.is_empty() {
@@ -153,7 +163,7 @@ impl App {
                 }
                 MenuRow {
                     action: Action::Setting(item.key.clone()),
-                    label: item.label.clone(),
+                    label: shown(&item.label),
                     control,
                     about,
                     warning: (!warnings.is_empty()).then(|| warnings.join("\n\n")),
@@ -170,6 +180,10 @@ impl App {
         };
         let choices = choices(item);
         if choices.is_empty() {
+            return;
+        }
+        if let Some(var) = item.env.as_ref().filter(|v| self.config.entry().launch.contains_key(*v)) {
+            self.message = format!("{var} is set on the Launch Options page: change it there.");
             return;
         }
         let len = choices.len() as i32;

@@ -19,6 +19,44 @@ pub const WARN: Color32 = Color32::from_rgb(255, 214, 150);
 
 pub const ROW_HEIGHT: f32 = 40.0;
 
+/// Names written as acronyms (or in their own case) on screen. Only what is
+/// shown changes; LARP's files and `config.toml` keep the spelling LARP reads.
+const ACRONYMS: [(&str, &str); 13] = [
+    ("dlss", "DLSS"),
+    ("dlaa", "DLAA"),
+    ("fsr", "FSR"),
+    ("xess", "XeSS"),
+    ("vise", "VISE"),
+    ("fg", "FG"),
+    ("mvfg", "MVFG"),
+    ("dittosr", "DittoSR"),
+    ("taa", "TAA"),
+    ("hdr", "HDR"),
+    ("fps", "FPS"),
+    ("gpu", "GPU"),
+    ("vram", "VRAM"),
+];
+
+/// `text` for the screen: acronyms in capitals, and a capital first letter.
+pub fn shown(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for chunk in text.split_inclusive(|c: char| !c.is_alphanumeric()) {
+        let end = chunk
+            .find(|c: char| !c.is_alphanumeric())
+            .unwrap_or(chunk.len());
+        let (word, rest) = chunk.split_at(end);
+        match ACRONYMS.iter().find(|(lower, _)| lower.eq_ignore_ascii_case(word)) {
+            Some((_, caps)) => out.push_str(caps),
+            None => out.push_str(word),
+        }
+        out.push_str(rest);
+    }
+    let mut chars = out.chars();
+    chars
+        .next()
+        .map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
+}
+
 pub fn head(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("head".into()))
 }
@@ -382,4 +420,21 @@ pub fn key(ui: &mut Ui, text: &str) -> Response {
     ui.painter()
         .galley(rect.center() - galley.size() / 2.0, galley, INK);
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shown;
+
+    #[test]
+    fn acronyms_are_capitals_and_the_rest_is_left_alone() {
+        assert_eq!(shown("dlss"), "DLSS");
+        assert_eq!(shown("performance"), "Performance");
+        assert_eq!(shown("fsr, xess and vise (v0.5.2)"), "FSR, XeSS and VISE (v0.5.2)");
+        assert_eq!(shown("auto (dittosr)"), "Auto (DittoSR)");
+        // words that merely contain one, and paths, stay as they are
+        assert_eq!(shown("fsrx fg_on"), "Fsrx FG_on");
+        assert_eq!(shown("~/Downloads/GPT-Next"), "~/Downloads/GPT-Next");
+        assert_eq!(shown(""), "");
+    }
 }

@@ -49,7 +49,7 @@ impl Prompt {
         match (self, mode) {
             (Self::Play | Self::Select, Mode::Keyboard) => &[Key("Enter")],
             (Self::Play | Self::Select, Mode::Pad) => &[A],
-            (Self::Back, Mode::Keyboard) => &[],
+            (Self::Back, Mode::Keyboard) => &[Key("Esc")],
             (Self::Back, Mode::Pad) => &[B],
             (Self::Move, Mode::Keyboard) => &[Key("⏶"), Key("⏷")],
             (Self::Move, Mode::Pad) => &[DpadVertical],

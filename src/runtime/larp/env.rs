@@ -194,9 +194,34 @@ pub fn effective(
     run_script_default(var, data_home, nvidia).map(|v| (v.to_owned(), Source::RunScript))
 }
 
-/// The variables to add to `run.sh`'s environment. `overrides` is the
-/// inherited `WINEDLLOVERRIDES`, which VISE's proxy DLL is added to.
-pub fn launch_env(launch: &Vars, vise: bool, overrides: Option<&str>) -> Vec<(String, String)> {
+/// Whether `name` can be a custom environment variable: a shell-style name
+/// that is not one of the launch options, which have their own rows.
+pub fn check_custom(name: &str, value: &str) -> Result<(), String> {
+    let mut chars = name.chars();
+    let first = chars.next().ok_or("A name is needed.")?;
+    if !(first.is_ascii_alphabetic() || first == '_')
+        || !chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+    {
+        return Err("Names are letters, digits and _, and do not start with a digit.".to_owned());
+    }
+    if LAUNCH_OPTIONS.iter().any(|o| o.env == name) {
+        return Err(format!("{name} has its own row above."));
+    }
+    if value.contains('\0') {
+        return Err("A value cannot hold a NUL character.".to_owned());
+    }
+    Ok(())
+}
+
+/// The variables to add to the launch script's environment: the launch
+/// options, then the player's `custom` ones. `overrides` is the inherited
+/// `WINEDLLOVERRIDES`, which VISE's proxy DLL is added to.
+pub fn launch_env(
+    launch: &Vars,
+    custom: &Vars,
+    vise: bool,
+    overrides: Option<&str>,
+) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = LAUNCH_OPTIONS
         .iter()
         .filter_map(|option| {
@@ -207,6 +232,12 @@ pub fn launch_env(launch: &Vars, vise: bool, overrides: Option<&str>) -> Vec<(St
                 .then(|| (option.env.to_owned(), value.clone()))
         })
         .collect();
+    out.extend(
+        custom
+            .iter()
+            .filter(|(name, value)| check_custom(name, value).is_ok())
+            .map(|(name, value)| (name.clone(), value.clone())),
+    );
     if vise {
         // Wine loads its own XInput unless told to try the one beside larp.exe
         const PROXY: &str = "xinput1_4=n,b";
@@ -244,19 +275,37 @@ mod tests {
             ("LD_PRELOAD", "evil.so"),
         ]);
         assert_eq!(
-            pairs(&launch_env(&launch, false, None)),
+            pairs(&launch_env(&launch, &Vars::new(), false, None)),
             [
                 ("LARP_FRAME_GENERATION", "3x"),
                 ("LARP_UPSCALER_SCALE", "ultra quality")
             ]
         );
-        assert!(launch_env(&Vars::new(), false, Some("dxgi=n,b")).is_empty());
+        assert!(launch_env(&Vars::new(), &Vars::new(), false, Some("dxgi=n,b")).is_empty());
+    }
+
+    #[test]
+    fn custom_names_are_checked_and_passed_after_the_options() {
+        for ok in ["MANGOHUD", "_x", "VKD3D_CONFIG", "a1"] {
+            assert_eq!(check_custom(ok, "v"), Ok(()), "{ok}");
+        }
+        for bad in ["", "1A", "A-B", "A B", "A=B", "ÄB", "LARP_REFLEX"] {
+            assert!(check_custom(bad, "v").is_err(), "{bad}");
+        }
+        assert!(check_custom("A", "x\0y").is_err());
+        assert_eq!(check_custom("A", ""), Ok(()));
+        let custom = vars(&[("MANGOHUD", "1"), ("A B", "x"), ("LARP_REFLEX", "on")]);
+        let launch = vars(&[("LARP_REFLEX", "boost")]);
+        assert_eq!(
+            pairs(&launch_env(&launch, &custom, false, None)),
+            [("LARP_REFLEX", "boost"), ("MANGOHUD", "1")]
+        );
     }
 
     #[test]
     fn vise_adds_its_dll_override_once() {
         let none = Vars::new();
-        let value = |o| launch_env(&none, true, o).remove(0).1;
+        let value = |o| launch_env(&none, &none, true, o).remove(0).1;
         assert_eq!(value(None), "xinput1_4=n,b");
         assert_eq!(value(Some("dxgi=n,b")), "dxgi=n,b;xinput1_4=n,b");
         assert_eq!(value(Some("xinput1_4=b")), "xinput1_4=b");

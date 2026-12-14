@@ -1,7 +1,7 @@
 //! The front page: the Play button and what it will start.
 
 use super::{App, Page, short};
-use crate::style;
+use crate::style::{self, shown};
 use eframe::egui::{self, Color32, Frame, Margin, RichText, vec2};
 use launcher::{
     game,
@@ -124,9 +124,9 @@ impl App {
         });
         let data = self.data_override.as_deref();
         let child = match (task, self.config.game_exe.as_deref()) {
-            (Task::Game, Some(exe)) => runtime.play(dir, exe, &entry.launch, data, &log),
+            (Task::Game, Some(exe)) => runtime.play(dir, exe, entry, data, &log),
             (Task::Game, None) => return,
-            (Task::Setup, _) => runtime.setup(dir, &entry.launch, data, &log),
+            (Task::Setup, _) => runtime.setup(dir, entry, data, &log),
         };
         match child {
             Ok(child) => {
@@ -218,8 +218,8 @@ impl App {
                     env::effective(var, &self.config.entry().launch, &self.linux_env, &self.data_home)
                         .map_or("auto".to_owned(), |(v, _)| v)
                 };
-                fact(ui, "Upscaler", format!("{}, {}", value("LARP_UPSCALER"), value("LARP_UPSCALER_SCALE")));
-                fact(ui, "Frame generation", value("LARP_FRAME_GENERATION"));
+                fact(ui, "Upscaler", format!("{}, {}", shown(&value("LARP_UPSCALER")), shown(&value("LARP_UPSCALER_SCALE"))));
+                fact(ui, "Frame generation", shown(&value("LARP_FRAME_GENERATION")));
                 let vise_text = match self.vise_state() {
                     Some(vise::State::Installed { enabled, version }) => format!(
                         "{}{}",
@@ -228,7 +228,7 @@ impl App {
                     ),
                     _ => "not installed".to_owned(),
                 };
-                fact(ui, "VISE", vise_text);
+                fact(ui, "VISE", shown(&vise_text));
                 if self.linux_env.contains_key("WINEDLLOVERRIDES")
                     && matches!(self.vise_state(), Some(vise::State::Installed { enabled: true, .. }))
                 {

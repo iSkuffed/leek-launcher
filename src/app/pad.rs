@@ -16,7 +16,7 @@ pub enum Nav {
     Right,
     /// Enter, A: change the row, or play.
     Select,
-    /// B: back to the Play page.
+    /// B, Esc: from a page to the sidebar.
     Back,
     TabPrev,
     TabNext,
