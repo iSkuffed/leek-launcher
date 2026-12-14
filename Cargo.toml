@@ -1,0 +1,32 @@
+[package]
+name = "leek-launcher" # the crate and binary name, also the config folder's
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "An unofficial launcher for LarpCity / LARP"
+
+[lib]
+# fixed, so renaming the package touches no code
+name = "launcher"
+path = "src/lib.rs"
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+minisign-verify = "0.3.0"
+anyhow = "1"
+eframe = { version = "0.33", default-features = false, features = ["default_fonts", "glow", "wayland", "x11", "accesskit"] }
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "async-std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+toml = "1"
+ureq = "3"
+zip = { version = "9.3.0", default-features = false, features = ["deflate"] }
+
+[features]
+# renders one frame to $EFRAME_SCREENSHOT_TO and exits
+screenshot = ["eframe/__screenshot"]
+
+[profile.release]
+lto = "thin"
+strip = true

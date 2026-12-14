@@ -1,0 +1,373 @@
+//! The look: a plum sidebar, a purple evening sky with palms, condensed
+//! uppercase headings and menu rows like a console game's. Bundled assets: the
+//! heading font (Bebas Neue, SIL Open Font License), the backdrop picture
+//! (generated with ChatGPT) and the author's parody logo.
+
+use eframe::egui::{
+    self, Align2, Color32, ColorImage, CornerRadius, CursorIcon, FontData, FontDefinitions,
+    FontFamily, FontId, Mesh, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind,
+    TextureHandle, TextureOptions, Ui, WidgetInfo, WidgetType, pos2, text::LayoutJob,
+    text::TextWrapping, vec2,
+};
+
+pub const PLUM: Color32 = Color32::from_rgb(34, 16, 42);
+pub const INK: Color32 = Color32::from_rgb(36, 17, 44);
+pub const PINK: Color32 = Color32::from_rgb(255, 79, 163);
+pub const TEXT: Color32 = Color32::from_rgb(244, 238, 246);
+pub const DIM: Color32 = Color32::from_rgb(202, 180, 210);
+pub const WARN: Color32 = Color32::from_rgb(255, 214, 150);
+
+pub const ROW_HEIGHT: f32 = 40.0;
+
+pub fn head(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("head".into()))
+}
+
+pub fn body(size: f32) -> FontId {
+    FontId::proportional(size)
+}
+
+pub fn install(ctx: &egui::Context) {
+    let mut fonts = FontDefinitions::default();
+    fonts.font_data.insert(
+        "bebas".into(),
+        FontData::from_static(include_bytes!("../assets/fonts/BebasNeue-Regular.ttf")).into(),
+    );
+    let mut family = vec!["bebas".to_owned()];
+    family.extend(fonts.families[&FontFamily::Proportional].clone());
+    fonts
+        .families
+        .insert(FontFamily::Name("head".into()), family);
+    ctx.set_fonts(fonts);
+
+    ctx.set_theme(egui::Theme::Dark);
+    ctx.style_mut(|style| {
+        style.visuals.override_text_color = Some(TEXT);
+        style.visuals.hyperlink_color = PINK;
+        style.visuals.selection.bg_fill = PINK.gamma_multiply(0.5);
+        // nothing on screen is text to select
+        style.interaction.selectable_labels = false;
+        style.spacing.item_spacing = vec2(8.0, 4.0);
+    });
+}
+
+/// A rectangle shaded from `top` colours to `bottom` colours, left to right
+/// through the given stops.
+fn shade(painter: &Painter, rect: Rect, stops: &[(f32, Color32, Color32)]) {
+    let mut mesh = Mesh::default();
+    for (i, &(at, top, bottom)) in stops.iter().enumerate() {
+        let x = egui::lerp(rect.left()..=rect.right(), at);
+        mesh.colored_vertex(pos2(x, rect.top()), top);
+        mesh.colored_vertex(pos2(x, rect.bottom()), bottom);
+        if i > 0 {
+            let n = 2 * i as u32;
+            mesh.add_triangle(n - 2, n - 1, n);
+            mesh.add_triangle(n - 1, n + 1, n);
+        }
+    }
+    painter.add(Shape::mesh(mesh));
+}
+
+/// The white bar that fades to the right: the selected row or page.
+pub fn highlight(painter: &Painter, rect: Rect) {
+    let solid = Color32::WHITE;
+    let faded = Color32::from_white_alpha(110);
+    shade(
+        painter,
+        rect,
+        &[
+            (0.0, solid, solid),
+            (0.6, solid, solid),
+            (1.0, faded, faded),
+        ],
+    );
+}
+
+fn picture(ctx: &egui::Context, name: &str, file: &[u8], options: TextureOptions) -> TextureHandle {
+    let picture = image::load_from_memory(file)
+        .expect("a bundled picture")
+        .into_rgba8();
+    let size = [picture.width() as usize, picture.height() as usize];
+    ctx.load_texture(
+        name,
+        ColorImage::from_rgba_unmultiplied(size, &picture),
+        options,
+    )
+}
+
+/// The picture behind the pages.
+pub fn backdrop(ctx: &egui::Context) -> TextureHandle {
+    let file = include_bytes!("../assets/background.jpg");
+    picture(ctx, "backdrop", file, TextureOptions::LINEAR)
+}
+
+/// The parody logo at the top of the sidebar. Drawn far smaller than it is, so
+/// with mipmaps.
+pub fn logo(ctx: &egui::Context) -> TextureHandle {
+    let options = TextureOptions {
+        mipmap_mode: Some(egui::TextureFilter::Linear),
+        ..TextureOptions::LINEAR
+    };
+    let file = include_bytes!("../assets/game-logo.png");
+    picture(ctx, "logo", file, options)
+}
+
+/// Fills `rect` with the picture, cropping the top and left so that the palms
+/// in its bottom right corner stay.
+pub fn sky(painter: &Painter, rect: Rect, backdrop: &TextureHandle) {
+    let size = backdrop.size_vec2();
+    let scale = (rect.width() / size.x).max(rect.height() / size.y);
+    let shown = rect.size() / (size * scale);
+    let uv = Rect::from_min_max(pos2(1.0 - shown.x, 1.0 - shown.y), pos2(1.0, 1.0));
+    painter.image(backdrop.id(), rect, uv, Color32::WHITE);
+}
+
+/// One line of text cut off with `…` at `width`.
+pub fn line(
+    painter: &Painter,
+    at: Pos2,
+    anchor: Align2,
+    text: &str,
+    font: FontId,
+    color: Color32,
+    width: f32,
+) -> Rect {
+    let mut job = LayoutJob::simple_singleline(text.to_owned(), font, color);
+    job.wrap = TextWrapping::truncate_at_width(width.max(0.0));
+    let galley = painter.layout_job(job);
+    let rect = anchor.anchor_size(at, galley.size());
+    painter.galley(rect.min, galley, color);
+    rect
+}
+
+pub enum Control {
+    /// Stepped, with the value on the right. No `index`: not one of the steps.
+    Slider {
+        index: Option<usize>,
+        len: usize,
+        text: String,
+    },
+    /// `‹ value ›`
+    Pick(String),
+    /// The whole row is the button; `value` says what it is now.
+    Button {
+        value: String,
+        action: String,
+    },
+    Info(String),
+}
+
+pub enum Event {
+    Step(i32),
+    Set(usize),
+    Activate,
+}
+
+/// A menu row. `flag` marks a row that has something to say on the right panel.
+pub fn row(
+    ui: &mut Ui,
+    label: &str,
+    control: &Control,
+    selected: bool,
+    flag: bool,
+) -> (Response, Option<Event>) {
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::click_and_drag());
+    let response = response.on_hover_cursor(CursorIcon::PointingHand);
+    let painter = ui.painter();
+    let (ink, soft) = if selected { (INK, INK) } else { (TEXT, DIM) };
+    if selected {
+        highlight(painter, rect);
+    } else {
+        let alpha = if response.hovered() { 150 } else { 95 };
+        painter.rect_filled(
+            rect,
+            0.0,
+            Color32::from_rgba_unmultiplied(34, 16, 42, alpha),
+        );
+    }
+    let middle = rect.center().y;
+    let label_width = rect.width() * 0.48 - 24.0;
+    let drawn = line(
+        painter,
+        pos2(rect.left() + 14.0, middle),
+        Align2::LEFT_CENTER,
+        label,
+        body(16.0),
+        ink,
+        label_width,
+    );
+    if flag {
+        painter.circle_filled(pos2(drawn.right() + 9.0, middle), 3.5, PINK);
+    }
+
+    let area = Rect::from_min_max(
+        pos2(rect.left() + rect.width() * 0.48, rect.top()),
+        rect.max - vec2(12.0, 0.0),
+    );
+    let pointer = response.interact_pointer_pos();
+    let mut event = None;
+    let value = match control {
+        Control::Slider { index, len, text } => {
+            let track = Rect::from_min_max(
+                pos2(area.left(), middle - 4.0),
+                pos2(area.right() - 84.0, middle + 4.0),
+            );
+            painter.rect_filled(
+                track,
+                4.0,
+                if selected {
+                    Color32::from_black_alpha(45)
+                } else {
+                    Color32::from_white_alpha(40)
+                },
+            );
+            if let Some(index) = index {
+                let part = *index as f32 / (*len as f32 - 1.0).max(1.0);
+                let mut fill = track;
+                fill.set_width((track.width() * part).max(8.0));
+                painter.rect_filled(fill, 4.0, PINK);
+            }
+            line(
+                painter,
+                pos2(area.right(), middle),
+                Align2::RIGHT_CENTER,
+                text,
+                body(15.0),
+                ink,
+                80.0,
+            );
+            if (response.clicked() || response.dragged())
+                && let Some(p) = pointer
+                && p.x >= track.left() - 8.0
+                && p.x <= track.right() + 8.0
+            {
+                let part = ((p.x - track.left()) / track.width()).clamp(0.0, 1.0);
+                event = Some(Event::Set((part * (*len as f32 - 1.0)).round() as usize));
+            }
+            text
+        }
+        Control::Pick(text) => {
+            let left = line(
+                painter,
+                pos2(area.left() + 8.0, middle),
+                Align2::LEFT_CENTER,
+                "‹",
+                head(30.0),
+                soft,
+                20.0,
+            );
+            line(
+                painter,
+                pos2(area.right() - 8.0, middle),
+                Align2::RIGHT_CENTER,
+                "›",
+                head(30.0),
+                soft,
+                20.0,
+            );
+            line(
+                painter,
+                area.center(),
+                Align2::CENTER_CENTER,
+                text,
+                body(15.0),
+                ink,
+                area.width() - 56.0,
+            );
+            if response.clicked()
+                && let Some(p) = pointer
+                && p.x >= left.left() - 12.0
+            {
+                event = Some(Event::Step(if p.x < area.center().x { -1 } else { 1 }));
+            }
+            text
+        }
+        Control::Button { value, action } => {
+            let galley = painter.layout_no_wrap(
+                action.clone(),
+                head(20.0),
+                if selected { TEXT } else { INK },
+            );
+            let pill = Align2::RIGHT_CENTER
+                .anchor_size(pos2(area.right(), middle), galley.size() + vec2(24.0, 6.0));
+            painter.rect_filled(
+                pill,
+                CornerRadius::same(3),
+                if selected {
+                    INK
+                } else {
+                    Color32::from_white_alpha(225)
+                },
+            );
+            painter.galley(pill.center() - galley.size() / 2.0, galley, INK);
+            let room = pill.left() - area.left() - 12.0;
+            line(
+                painter,
+                pos2(pill.left() - 12.0, middle),
+                Align2::RIGHT_CENTER,
+                value,
+                body(13.0),
+                soft,
+                room,
+            );
+            if response.clicked() {
+                event = Some(Event::Activate);
+            }
+            action
+        }
+        Control::Info(text) => {
+            line(
+                painter,
+                pos2(area.right(), middle),
+                Align2::RIGHT_CENTER,
+                text,
+                body(14.0),
+                soft,
+                area.width(),
+            );
+            text
+        }
+    };
+    response
+        .widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, format!("{label}: {value}")));
+    (response, event)
+}
+
+/// The big white button of the front page.
+pub fn big_button(ui: &mut Ui, text: &str, width: f32, enabled: bool) -> bool {
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 72.0), Sense::click());
+    let painter = ui.painter();
+    let lit = enabled && (response.hovered() || response.has_focus());
+    let fill = match (enabled, lit) {
+        (false, _) => Color32::from_white_alpha(70),
+        (true, false) => Color32::from_rgb(240, 234, 242),
+        (true, true) => Color32::WHITE,
+    };
+    painter.rect_filled(
+        rect.translate(vec2(5.0, 6.0)),
+        6.0,
+        Color32::from_black_alpha(70),
+    );
+    painter.rect_filled(rect, 6.0, fill);
+    if lit {
+        painter.rect_stroke(rect, 6.0, Stroke::new(3.0_f32, PINK), StrokeKind::Outside);
+    }
+    painter.text(rect.center(), Align2::CENTER_CENTER, text, head(40.0), INK);
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, text));
+    enabled && response.on_hover_cursor(CursorIcon::PointingHand).clicked()
+}
+
+/// A key cap, for the hints.
+pub fn key(ui: &mut Ui, text: &str) -> Response {
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), body(12.0), INK);
+    let size = vec2((galley.size().x + 10.0).max(22.0), 20.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    ui.painter()
+        .rect_filled(rect, 4.0, Color32::from_white_alpha(210));
+    ui.painter()
+        .galley(rect.center() - galley.size() / 2.0, galley, INK);
+    response
+}

@@ -1,0 +1,388 @@
+//! Install: find or download LARP, point at the game, add VISE.
+
+use super::{Action, App, Done, Job, MenuRow, PickFor, short};
+use crate::style::{Control, Event};
+use launcher::{
+    net::Asset,
+    runtime::{larp::vise, pick},
+    update,
+};
+use std::{
+    path::PathBuf,
+    sync::{Arc, atomic::AtomicU64, atomic::Ordering},
+};
+
+#[derive(Clone, Copy)]
+pub(super) enum Row {
+    RuntimeDir,
+    GameExe,
+    Channel,
+    InstallDir,
+    Download,
+    Setup,
+    Vise,
+    ViseSwitch,
+    UpdateCheck,
+    UpdateOnStart,
+}
+
+/// The releases lists, once asked for.
+#[derive(Default)]
+pub(super) enum Install {
+    #[default]
+    NotAsked,
+    Asking,
+    Failed(String),
+    Known {
+        larp: Vec<Asset>,
+        vise: Vec<Asset>,
+    },
+}
+
+impl Install {
+    pub(super) fn fetched(&mut self, result: Result<(Vec<Asset>, Vec<Asset>), String>) {
+        *self = match result {
+            Ok((larp, vise)) => Install::Known { larp, vise },
+            Err(error) => Install::Failed(error),
+        };
+    }
+
+    fn larp(&self, prerelease: bool) -> Option<&Asset> {
+        match self {
+            Install::Known { larp, .. } => pick(larp, prerelease),
+            _ => None,
+        }
+    }
+
+    pub(super) fn vise(&self) -> Option<&Asset> {
+        match self {
+            Install::Known { vise, .. } => pick(vise, false),
+            _ => None,
+        }
+    }
+
+    fn state(&self) -> String {
+        match self {
+            Install::NotAsked | Install::Asking => "asking GitHub…".to_owned(),
+            Install::Failed(_) => "GitHub did not answer".to_owned(),
+            Install::Known { .. } => "none found".to_owned(),
+        }
+    }
+}
+
+impl App {
+    pub(super) fn fetch_releases(&mut self, again: bool) {
+        let ask = match self.install {
+            Install::NotAsked => true,
+            Install::Failed(_) => again,
+            _ => false,
+        };
+        if !ask {
+            return;
+        }
+        self.install = Install::Asking;
+        let runtime = self.config.runtime;
+        self.background(move || {
+            let lists = runtime
+                .releases()
+                .and_then(|own| Ok((own, vise::releases()?)));
+            Done::Releases(lists.map_err(|e| format!("{e:#}")))
+        });
+    }
+
+    fn install_root(&self) -> PathBuf {
+        let runtime = self.config.runtime.name().to_lowercase();
+        let chosen = self.config.entry().install_dir.clone();
+        chosen.unwrap_or_else(|| self.paths.share.join(runtime))
+    }
+
+    fn larp_bin(&self) -> Option<PathBuf> {
+        let dir = self.config.entry().dir.as_ref()?;
+        self.config.runtime.is_dir(dir).then(|| dir.join("bin"))
+    }
+
+    pub(super) fn vise_state(&self) -> Option<vise::State> {
+        Some(vise::state(&self.larp_bin()?))
+    }
+
+    /// What the VISE button would do; `Err` says why it is off.
+    pub(super) fn vise_button(&self) -> Result<String, String> {
+        let state = self.vise_state().ok_or("Choose or install LARP first.")?;
+        if let Some(job) = &self.job {
+            return Err(format!("{} {}", job.what, job.percent()));
+        }
+        if self.game_running() {
+            return Err("Close the game first.".to_owned());
+        }
+        let latest = self.install.vise().ok_or_else(|| self.install.state())?;
+        let version = latest.tag.trim_start_matches('v');
+        Ok(match state {
+            vise::State::Missing => format!("INSTALL {}", latest.tag),
+            vise::State::Installed {
+                version: Some(v), ..
+            } if v == version => "REINSTALL".to_owned(),
+            vise::State::Installed { .. } => format!("UPDATE TO {}", latest.tag),
+        })
+    }
+
+    pub(super) fn install_vise(&mut self) {
+        if self.vise_button().is_err() {
+            return;
+        }
+        let (Some(bin), Some(asset)) = (self.larp_bin(), self.install.vise().cloned()) else {
+            return;
+        };
+        let done = self.start_job("Installing VISE", asset.size);
+        let work = self.paths.share.join("vise-download");
+        self.background(move || {
+            let mut progress = |n| done.store(n, Ordering::Relaxed);
+            Done::Vise(
+                vise::install(&asset, &bin, &work, &mut progress)
+                    .map_err(|e| format!("VISE: {e:#}")),
+            )
+        });
+    }
+
+    fn start_job(&mut self, what: &'static str, total: u64) -> Arc<AtomicU64> {
+        let done = Arc::new(AtomicU64::new(0));
+        self.job = Some(Job {
+            what,
+            total,
+            done: done.clone(),
+        });
+        done
+    }
+
+    fn download_larp(&mut self) {
+        if self.job.is_some() || self.game_running() {
+            return;
+        }
+        let Some(asset) = self.install.larp(self.config.entry().prerelease).cloned() else {
+            return;
+        };
+        let root = self.install_root();
+        let runtime = self.config.runtime;
+        let done = self.start_job("Downloading", asset.size);
+        self.background(move || {
+            let mut progress = |n| done.store(n, Ordering::Relaxed);
+            let result = runtime.install(&asset, &root, &mut progress);
+            Done::Installed(result.map_err(|e| format!("{}: {e:#}", runtime.name())))
+        });
+    }
+
+    pub(super) fn install_rows(&self) -> Vec<MenuRow> {
+        let row = |row, label: &str, control, about: &str| MenuRow {
+            action: Action::Install(row),
+            label: label.to_owned(),
+            control,
+            about: about.to_owned(),
+            warning: None,
+            flag: false,
+            footnote: String::new(),
+        };
+        let button = |value: String, action: &str| Control::Button {
+            value,
+            action: action.to_owned(),
+        };
+
+        let mut larp = row(
+            Row::RuntimeDir,
+            "LARP folder",
+            button(
+                self.config
+                    .entry()
+                    .dir
+                    .as_deref()
+                    .map_or("not set".to_owned(), short),
+                "CHOOSE",
+            ),
+            "Already have LARP? Choose the folder that holds bin/larp.exe and linux/run.sh. Otherwise download it below.",
+        );
+        if self.config.entry().dir.is_some() && self.larp_bin().is_none() {
+            larp.flag = true;
+            larp.warning =
+                Some("That folder no longer holds bin/larp.exe and linux/run.sh.".to_owned());
+        }
+
+        let mut game = row(
+            Row::GameExe,
+            "Game",
+            button(
+                self.config
+                    .game_exe
+                    .as_deref()
+                    .map_or("not set".to_owned(), short),
+                "CHOOSE",
+            ),
+            "Your own copy of the game: choose game_scarlett_master.exe. The launcher downloads no game files and changes none.",
+        );
+        if self.config.game_exe.as_ref().is_some_and(|p| !p.is_file()) {
+            game.flag = true;
+            game.warning = Some("That file is not there any more.".to_owned());
+        }
+
+        let channel = if self.config.entry().prerelease {
+            "Pre-release"
+        } else {
+            "Latest"
+        };
+        let release = self.install.larp(self.config.entry().prerelease);
+        let version = release.map_or_else(|| self.install.state(), |a| a.tag.clone());
+        let channel = row(
+            Row::Channel,
+            "Release channel",
+            Control::Pick(format!("{channel} ({version})")),
+            "Latest is LARP's stable release. Pre-release is the newest test build: newer fixes, less tested.",
+        );
+
+        let folder = row(
+            Row::InstallDir,
+            "Install to",
+            button(short(&self.install_root()), "CHOOSE"),
+            "Where downloads are unpacked. Each version gets its own folder, so an update never writes over the one you have. Your saves and settings are kept elsewhere.",
+        );
+
+        let download = match (&self.job, release) {
+            (Some(job), _) => Control::Info(format!("{} {}", job.what, job.percent())),
+            (None, Some(asset)) => button(format!("{} MB", asset.size / 1_000_000), "DOWNLOAD"),
+            (None, None) => button(self.install.state(), "RETRY"),
+        };
+        let mut download = row(
+            Row::Download,
+            "Download LARP",
+            download,
+            "Fetches the Linux package from github.com/larpcity/larp, checks it against GitHub's SHA-256 and unpacks it.",
+        );
+        if let Install::Failed(error) = &self.install {
+            download.flag = true;
+            download.warning = Some(error.clone());
+        }
+
+        let prefix_ready = self.data_home.join("pfx/pfx/system.reg").exists();
+        let mut setup = row(
+            Row::Setup,
+            "First-time setup",
+            button(
+                if prefix_ready {
+                    "done once".to_owned()
+                } else {
+                    "needed".to_owned()
+                },
+                "RUN",
+            ),
+            "Runs LARP's linux/setup.sh: it makes the Proton prefix, installs Microsoft's d3dcompiler and links the DLSS files. Needed once on a new PC; safe to run again. You need Proton and umu-launcher installed.",
+        );
+        if !prefix_ready {
+            setup.flag = true;
+            setup.warning =
+                Some("No Proton prefix yet. Run this before the first launch.".to_owned());
+        }
+
+        let vise_control = match (self.vise_button(), self.vise_state()) {
+            (Ok(action), state) => button(
+                match state {
+                    Some(vise::State::Installed { version, .. }) => {
+                        version.map_or("installed".to_owned(), |v| format!("v{v} installed"))
+                    }
+                    _ => "not installed".to_owned(),
+                },
+                &action,
+            ),
+            (Err(why), _) => Control::Info(why),
+        };
+        let mut vise_row = row(
+            Row::Vise,
+            "VISE script extender",
+            vise_control,
+            "VISE loads Luau scripts and .asi plugins, with a trainer menu on F4. From github.com/letilav0/VISE (MIT), installed into LARP's bin folder. Your vise.ini, scripts and switched-off plugins are kept.",
+        );
+        vise_row.footnote = "Works with game build 1.0.2.1. Offline single-player only.".to_owned();
+
+        let mut rows = vec![larp, game, channel, folder, download, setup, vise_row];
+        if let Some(vise::State::Installed { enabled, .. }) = self.vise_state() {
+            rows.push(row(
+                Row::ViseSwitch,
+                "VISE",
+                Control::Pick(if enabled { "on" } else { "off" }.to_owned()),
+                "Switches VISE off without removing anything, by renaming its xinput1_4.dll.",
+            ));
+        }
+        if update::PACKAGED.is_none() {
+            let mut check = row(
+                Row::UpdateCheck,
+                "Launcher updates",
+                button(format!("v{}", env!("CARGO_PKG_VERSION")), "CHECK NOW"),
+                "Asks GitHub for a newer launcher. An update is installed only when you press Install, and only if its signature checks out.",
+            );
+            check.footnote = self.updates.status.clone();
+            rows.push(check);
+            rows.push(row(
+                Row::UpdateOnStart,
+                "Check on start",
+                Control::Pick(if self.config.update_check_off { "off" } else { "on" }.to_owned()),
+                "Each start, GitHub is asked whether a newer launcher is out; if one is, a small notice offers it.",
+            ));
+        }
+        rows
+    }
+
+    pub(super) fn change_install(&mut self, row: Row, event: Event) {
+        match (row, event) {
+            (Row::Channel, _) => {
+                let entry = self.config.entry_mut();
+                entry.prerelease = !entry.prerelease;
+                self.save_config();
+            }
+            (Row::UpdateOnStart, _) => {
+                self.config.update_check_off = !self.config.update_check_off;
+                self.save_config();
+            }
+            (Row::ViseSwitch, _) => {
+                if let (Some(bin), Some(vise::State::Installed { enabled, .. })) =
+                    (self.larp_bin(), self.vise_state())
+                    && let Err(error) = vise::set_enabled(&bin, !enabled)
+                {
+                    self.message = format!("VISE: {error:#}");
+                }
+            }
+            (_, Event::Step(_) | Event::Set(_)) => {}
+            (Row::RuntimeDir, Event::Activate) => self.pick(PickFor::RuntimeDir),
+            (Row::GameExe, Event::Activate) => self.pick(PickFor::GameExe),
+            (Row::InstallDir, Event::Activate) => self.pick(PickFor::InstallDir),
+            (Row::Download, Event::Activate) => {
+                self.fetch_releases(true);
+                self.download_larp();
+            }
+            (Row::Setup, Event::Activate) => self.run_setup(),
+            (Row::UpdateCheck, Event::Activate) => self.check_for_updates(),
+            (Row::Vise, Event::Activate) => {
+                self.fetch_releases(true);
+                self.install_vise();
+            }
+        }
+    }
+
+    pub(super) fn picked(&mut self, what: PickFor, path: PathBuf) {
+        match what {
+            PickFor::RuntimeDir => match self.config.runtime.find_dir(&path) {
+                Some(dir) => {
+                    self.message = format!("Using {}", short(&dir));
+                    self.config.entry_mut().dir = Some(dir);
+                }
+                None => {
+                    let name = self.config.runtime.name();
+                    self.message = format!("No {name} in {}", short(&path));
+                }
+            },
+            PickFor::GameExe => self.config.game_exe = Some(path),
+            PickFor::InstallDir => self.config.entry_mut().install_dir = Some(path),
+            PickFor::Setting(key) => {
+                // LARP runs under Wine: the folder as its Z: drive sees it
+                let wine = format!("Z:{}", path.display().to_string().replace('/', "\\"));
+                self.write_setting(&key, &wine);
+                return;
+            }
+        }
+        self.save_config();
+    }
+}

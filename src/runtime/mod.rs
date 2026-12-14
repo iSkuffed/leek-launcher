@@ -1,0 +1,117 @@
+//! What runs the game. One variant per runtime, and each one's own module
+//! holds everything that is particular to it.
+
+pub mod larp;
+
+use crate::net::Asset;
+use anyhow::{Result, bail};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    process::Child,
+};
+
+/// Environment variables by name.
+pub type Vars = BTreeMap<String, String>;
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Runtime {
+    #[default]
+    Larp,
+    /// Not supported yet: listed, never picked.
+    Vodka,
+}
+
+/// The newest release of a channel; the list is newest first.
+pub fn pick(releases: &[Asset], prerelease: bool) -> Option<&Asset> {
+    releases.iter().find(|a| a.prerelease == prerelease)
+}
+
+const SOON: &str = "Vodka is not supported yet";
+
+impl Runtime {
+    pub const ALL: [Self; 2] = [Self::Larp, Self::Vodka];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Larp => "LARP",
+            Self::Vodka => "Vodka",
+        }
+    }
+
+    pub fn available(self) -> bool {
+        matches!(self, Self::Larp)
+    }
+
+    /// Whether `dir` holds this runtime.
+    pub fn is_dir(self, dir: &Path) -> bool {
+        match self {
+            Self::Larp => larp::is_dir(dir),
+            Self::Vodka => false,
+        }
+    }
+
+    /// `dir` or the folder just inside it that holds this runtime.
+    pub fn find_dir(self, dir: &Path) -> Option<PathBuf> {
+        match self {
+            Self::Larp => larp::find_dir(dir),
+            Self::Vodka => None,
+        }
+    }
+
+    pub fn releases(self) -> Result<Vec<Asset>> {
+        match self {
+            Self::Larp => larp::releases(),
+            Self::Vodka => bail!(SOON),
+        }
+    }
+
+    pub fn install(
+        self,
+        asset: &Asset,
+        root: &Path,
+        progress: &mut dyn FnMut(u64),
+    ) -> Result<PathBuf> {
+        match self {
+            Self::Larp => larp::install(asset, root, progress),
+            Self::Vodka => bail!(SOON),
+        }
+    }
+
+    /// Whether the game is up, whoever started it.
+    pub fn running(self) -> bool {
+        match self {
+            Self::Larp => larp::running(),
+            Self::Vodka => false,
+        }
+    }
+
+    pub fn play(
+        self,
+        dir: &Path,
+        game_exe: &Path,
+        launch: &Vars,
+        data: Option<&Path>,
+        log: &Path,
+    ) -> Result<Child> {
+        match self {
+            Self::Larp => larp::play(dir, game_exe, launch, data, log),
+            Self::Vodka => bail!(SOON),
+        }
+    }
+
+    pub fn setup(
+        self,
+        dir: &Path,
+        launch: &Vars,
+        data: Option<&Path>,
+        log: &Path,
+    ) -> Result<Child> {
+        match self {
+            Self::Larp => larp::setup(dir, launch, data, log),
+            Self::Vodka => bail!(SOON),
+        }
+    }
+}
