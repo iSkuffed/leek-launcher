@@ -4,7 +4,7 @@ use super::{App, Page, short};
 use crate::style;
 use eframe::egui::{self, Color32, Frame, Margin, RichText, vec2};
 use launcher::{
-    NAME, game,
+    game,
     runtime::larp::{env, vise},
 };
 use std::{
@@ -159,11 +159,8 @@ impl App {
             ui.vertical(|ui| {
                 ui.set_width(left);
                 ui.add_space(full.y * 0.14);
-                for word in NAME.split_whitespace() {
-                    ui.spacing_mut().item_spacing.y = -18.0;
-                    ui.label(RichText::new(word.to_uppercase()).font(style::head(128.0)));
-                }
-                ui.spacing_mut().item_spacing.y = 4.0;
+                let size = self.game_logo.size_vec2();
+                ui.add(egui::Image::new(&self.game_logo).fit_to_exact_size(size * (left / size.x).min(270.0 / size.y)));
                 ui.add_space(30.0);
                 let text = match (self.blocker(), self.game_running()) {
                     (_, true) => "RUNNING",

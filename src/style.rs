@@ -101,15 +101,23 @@ pub fn backdrop(ctx: &egui::Context) -> TextureHandle {
     picture(ctx, "backdrop", file, TextureOptions::LINEAR)
 }
 
-/// The parody logo at the top of the sidebar. Drawn far smaller than it is, so
-/// with mipmaps.
-pub fn logo(ctx: &egui::Context) -> TextureHandle {
+/// A logo drawn far smaller than it is, so with mipmaps.
+fn logo_picture(ctx: &egui::Context, name: &str, file: &[u8]) -> TextureHandle {
     let options = TextureOptions {
         mipmap_mode: Some(egui::TextureFilter::Linear),
         ..TextureOptions::LINEAR
     };
-    let file = include_bytes!("../assets/game-logo.png");
-    picture(ctx, "logo", file, options)
+    picture(ctx, name, file, options)
+}
+
+/// The launcher's own logo, at the top of the sidebar.
+pub fn logo(ctx: &egui::Context) -> TextureHandle {
+    logo_picture(ctx, "logo", include_bytes!("../assets/leek-logo.png"))
+}
+
+/// The author's parody game logo, above the Play button.
+pub fn game_logo(ctx: &egui::Context) -> TextureHandle {
+    logo_picture(ctx, "game-logo", include_bytes!("../assets/game-logo.png"))
 }
 
 /// Fills `rect` with the picture, cropping the top and left so that the palms

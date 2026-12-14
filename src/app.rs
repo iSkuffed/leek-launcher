@@ -12,7 +12,7 @@ use eframe::egui::{
     self, Align, Align2, Frame, Key, Layout, Margin, Modifiers, Rect, RichText, Sense, pos2, vec2,
 };
 use launcher::{
-    ABOUT, NAME, SUBTITLE,
+    ABOUT, SUBTITLE,
     config::{self, Config},
     net::Asset,
     runtime::{Runtime, Vars, larp::env},
@@ -126,6 +126,7 @@ pub struct App {
     updates: updates::Updates,
     backdrop: egui::TextureHandle,
     logo: egui::TextureHandle,
+    game_logo: egui::TextureHandle,
     job: Option<Job>,
     dialog_open: bool,
     sender: mpsc::Sender<Done>,
@@ -183,6 +184,7 @@ impl App {
             updates: updates::Updates::default(),
             backdrop: style::backdrop(&cc.egui_ctx),
             logo: style::logo(&cc.egui_ctx),
+            game_logo: style::game_logo(&cc.egui_ctx),
             job: None,
             dialog_open: false,
             sender,
@@ -361,21 +363,11 @@ impl App {
         painter.rect_filled(area, 0.0, style::PLUM);
         let left = area.left() + 20.0;
         let size = self.logo.size_vec2();
-        let size = size * (130.0 / size.y);
-        let at = Rect::from_min_size(pos2(left, area.top() + 8.0), size);
+        let size = size * ((area.width() - 2.0 * 16.0) / size.x);
+        let at = Rect::from_min_size(pos2(area.left() + 16.0, area.top() + 18.0), size);
         let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         painter.image(self.logo.id(), at, whole, egui::Color32::WHITE);
-        let mut y = at.bottom() + 4.0;
-        style::line(
-            painter,
-            pos2(left, y),
-            Align2::LEFT_TOP,
-            &NAME.to_uppercase(),
-            style::head(37.0),
-            style::TEXT,
-            area.width() - 30.0,
-        );
-        y += 58.0;
+        let mut y = at.bottom() + 34.0;
         for (page, icon, label) in PAGES {
             let rect = Rect::from_min_size(pos2(area.left(), y), vec2(area.width(), 46.0));
             let response = ui.interact(rect, ui.id().with(label), Sense::click());
