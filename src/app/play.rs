@@ -160,7 +160,8 @@ impl App {
         let left = (width * 0.44).clamp(300.0, 420.0);
         ui.horizontal_top(|ui| {
             ui.add_space((full.x - width) / 2.0);
-            ui.vertical(|ui| {
+            // logo, button and status share one centre line
+            ui.allocate_ui_with_layout(vec2(left, full.y), egui::Layout::top_down(egui::Align::Center), |ui| {
                 ui.set_width(left);
                 ui.add_space(full.y * 0.14);
                 let size = self.game_logo.size_vec2();
