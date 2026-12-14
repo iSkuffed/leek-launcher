@@ -191,12 +191,12 @@ pub fn line(
 }
 
 pub enum Control {
-    /// Stepped, with the value on the right. No `index`: not one of the steps.
+    /// Stepped, with the value on the right. `None` is an unknown default.
     Slider {
         index: Option<usize>,
         len: usize,
-        /// How many first steps (off, none, auto) are an empty bar.
-        empty: usize,
+        /// Only a real off/none/zero value has no fill.
+        empty: bool,
         text: String,
     },
     /// `‹ value ›`
@@ -213,22 +213,12 @@ pub enum Event {
     Step(i32),
     Set(usize),
     Activate,
+    Reset,
 }
 
-/// How much of a slider's bar is filled at step `index` of `len`, `None` for an
-/// empty bar. The first `empty` steps fill nothing; the fill starts at the next.
-pub fn fill_part(index: usize, len: usize, empty: usize) -> Option<f32> {
-    if empty == 0 {
-        return Some(index as f32 / (len as f32 - 1.0).max(1.0));
-    }
-    (index >= empty).then(|| (index + 1 - empty) as f32 / (len - empty) as f32)
-}
-
-/// Whether a slider whose first step is `first` starts at "nothing".
-pub fn is_neutral(first: &str) -> bool {
-    ["off", "none", "auto", "default"]
-        .iter()
-        .any(|word| first.eq_ignore_ascii_case(word))
+/// The position of step `index` along a slider with `len` real values.
+pub fn fill_part(index: usize, len: usize) -> f32 {
+    index as f32 / (len as f32 - 1.0).max(1.0)
 }
 
 /// A menu row. `flag` marks a row that has something to say on the right panel.
@@ -238,6 +228,7 @@ pub fn row(
     control: &Control,
     selected: bool,
     flag: bool,
+    can_reset: bool,
 ) -> (Response, Option<Event>) {
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::click_and_drag());
@@ -276,7 +267,12 @@ pub fn row(
     let pointer = response.interact_pointer_pos();
     let mut event = None;
     let value = match control {
-        Control::Slider { index, len, empty, text } => {
+        Control::Slider {
+            index,
+            len,
+            empty,
+            text,
+        } => {
             let track = Rect::from_min_max(
                 pos2(area.left(), middle - 4.0),
                 pos2(area.right() - 84.0, middle + 4.0),
@@ -290,7 +286,8 @@ pub fn row(
                     Color32::from_white_alpha(40)
                 },
             );
-            if let Some(part) = index.and_then(|i| fill_part(i, *len, *empty)) {
+            if !empty && let Some(index) = index {
+                let part = fill_part(*index, *len);
                 let mut fill = track;
                 fill.set_width((track.width() * part).max(8.0));
                 painter.rect_filled(fill, 4.0, PINK);
@@ -398,6 +395,11 @@ pub fn row(
     };
     response
         .widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, format!("{label}: {value}")));
+    let event = if can_reset && response.secondary_clicked() {
+        Some(Event::Reset)
+    } else {
+        event
+    };
     (response, event)
 }
 
@@ -441,21 +443,19 @@ pub fn key(ui: &mut Ui, text: &str) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use super::{fill_part, is_neutral, shown};
+    use super::{fill_part, shown};
 
     #[test]
-    fn an_off_or_auto_first_step_is_an_empty_bar() {
-        // auto only
-        assert_eq!(fill_part(0, 6, 1), None);
-        assert_eq!(fill_part(1, 6, 1), Some(0.2));
-        assert_eq!(fill_part(5, 6, 1), Some(1.0));
-        // auto, then off
-        assert_eq!(fill_part(1, 7, 2), None);
-        assert_eq!(fill_part(2, 7, 2), Some(0.2));
-        assert_eq!(fill_part(6, 7, 2), Some(1.0));
-        assert_eq!(fill_part(0, 6, 0), Some(0.0));
-        assert!(["off", "Auto", "default", "none"].iter().all(|w| is_neutral(w)));
-        assert!(!is_neutral("low") && !is_neutral("30"));
+    fn positions_are_monotonic_and_off_is_separate() {
+        let values = [30, 40, 60, 120, 240];
+        let positions: Vec<_> = values
+            .iter()
+            .enumerate()
+            .map(|(index, _)| fill_part(index, values.len()))
+            .collect();
+        assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
+        assert_eq!(positions[0], 0.0);
+        assert_eq!(positions[2], 0.5);
     }
 
     #[test]

@@ -374,6 +374,24 @@ mod tests {
     }
 
     #[test]
+    fn resetting_a_setting_changes_only_that_keys_value_bytes() {
+        let out = set(FIXTURE, "object_detail_distance", "default").unwrap();
+        let before: Vec<&[u8]> = FIXTURE.split(|&b| b == b'\n').collect();
+        let after: Vec<&[u8]> = out.split(|&b| b == b'\n').collect();
+        let changed: Vec<&[u8]> = before
+            .iter()
+            .zip(&after)
+            .filter(|(a, b)| a != b)
+            .map(|(_, b)| *b)
+            .collect();
+        assert_eq!(changed, [b"object_detail_distance = default".as_slice()]);
+        assert_eq!(
+            item(&parse(&out).unwrap(), "object_detail_distance").value,
+            "default"
+        );
+    }
+
+    #[test]
     fn odd_bytes_line_ends_comments_and_quotes_survive() {
         let file = b"\xEF\xBB\xBF; caf\xE9\r\n[a]\r\nx = 1 ; mine\r\ny =\r\nz = \"a;b\" # q\r\nx=2";
         assert_eq!(

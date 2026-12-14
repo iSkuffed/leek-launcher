@@ -282,7 +282,7 @@ impl Source {
         match self {
             Source::Launcher => "your launch options",
             Source::Environment => "the launcher's environment",
-            Source::LinuxEnv => "linux.env",
+            Source::LinuxEnv => "the environment",
             Source::RunScript => "LARP's run.sh",
         }
     }

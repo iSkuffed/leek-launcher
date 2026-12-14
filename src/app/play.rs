@@ -233,7 +233,7 @@ impl App {
                     && matches!(self.vise_state(), Some(vise::State::Installed { enabled: true, .. }))
                 {
                     ui.label(
-                        RichText::new("linux.env sets WINEDLLOVERRIDES, which replaces the launcher's: add xinput1_4=n,b there or VISE will not load.")
+                        RichText::new("Set WINEDLLOVERRIDES to xinput1_4=n,b under Launch Options or VISE will not load.")
                             .color(style::WARN),
                     );
                 }

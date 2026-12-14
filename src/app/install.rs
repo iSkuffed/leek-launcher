@@ -182,6 +182,7 @@ impl App {
             warning: None,
             flag: false,
             footnote: String::new(),
+            can_reset: false,
         };
         let button = |value: String, action: &str| Control::Button {
             value,
@@ -409,6 +410,7 @@ impl App {
                         }
                     }
                     (Event::Activate, now) => now.map_or(0, |n| n + 1),
+                    (Event::Reset, _) => return,
                 };
                 if let Some(dir) = self
                     .builds
@@ -448,6 +450,7 @@ impl App {
                 }
             }
             (_, Event::Step(_) | Event::Set(_)) => {}
+            (_, Event::Reset) => {}
             (Row::RuntimeDir, Event::Activate) => self.pick(PickFor::RuntimeDir),
             (Row::GameExe, Event::Activate) => self.pick(PickFor::GameExe),
             (Row::InstallDir, Event::Activate) => self.pick(PickFor::InstallDir),

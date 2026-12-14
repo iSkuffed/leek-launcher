@@ -16,6 +16,7 @@ pub enum Nav {
     Right,
     /// Enter, A: change the row, or play.
     Select,
+    Reset,
     /// B, Esc: from a page to the sidebar.
     Back,
     TabPrev,
@@ -203,6 +204,7 @@ fn is_stick(axis: Axis) -> bool {
 fn button_nav(button: Button) -> Option<Nav> {
     Some(match button {
         Button::South => Nav::Select,
+        Button::West => Nav::Reset,
         Button::East => Nav::Back,
         Button::LeftTrigger => Nav::TabPrev,
         Button::RightTrigger => Nav::TabNext,
@@ -275,7 +277,7 @@ mod tests {
             assert_eq!(pad.handle(&[press(button)], true, 0.0), [nav]);
             pad.handle(&[Raw::Button(button, false)], true, 0.0);
         }
-        assert!(pad.handle(&[press(Button::West)], true, 0.0).is_empty());
+        assert_eq!(pad.handle(&[press(Button::West)], true, 0.0), [Nav::Reset]);
     }
 
     #[test]

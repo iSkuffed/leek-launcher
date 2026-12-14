@@ -91,6 +91,8 @@ struct MenuRow {
     flag: bool,
     /// A quiet line under the text.
     footnote: String,
+    /// Whether this row currently has a value to reset.
+    can_reset: bool,
 }
 
 enum PickFor {
@@ -338,7 +340,15 @@ impl App {
             Action::Custom if matches!(event, Event::Activate) => self.custom = Some(options::Editor::default()),
             Action::Custom => {}
             Action::Var(name) if matches!(event, Event::Activate) => self.edit_var(name),
+            Action::Var(name) if matches!(event, Event::Reset) => {
+                let entry = self.config.entry_mut();
+                entry.launch.remove(name);
+                entry.custom.remove(name);
+                self.save_config();
+            }
             Action::Var(_) => {}
+            Action::GameMode if matches!(event, Event::Reset) => self.reset_wrapper(false),
+            Action::CrashLog if matches!(event, Event::Reset) => self.reset_wrapper(true),
             Action::GameMode => self.toggle_wrapper(false),
             Action::CrashLog => self.toggle_wrapper(true),
             Action::Install(row) => self.change_install(*row, event),
@@ -391,6 +401,7 @@ impl App {
             (&[Key::ArrowDown], Nav::Down),
             (&[Key::ArrowLeft], Nav::Left),
             (&[Key::ArrowRight], Nav::Right),
+            (&[Key::Delete, Key::Backspace], Nav::Reset),
             (&[Key::Enter], Nav::Select),
         ] {
             // every key is consumed, so no `any`
@@ -481,6 +492,7 @@ impl App {
             }
             Nav::Left => Event::Step(-1),
             Nav::Right => Event::Step(1),
+            Nav::Reset => Event::Reset,
             _ => Event::Activate,
         };
         self.apply(&rows[self.selected].action, event);
@@ -646,6 +658,9 @@ impl App {
 
     fn footer(&mut self, ui: &mut egui::Ui) {
         let mode = self.pad.mode();
+        let can_reset = self.side.is_none()
+            && self.page != Page::Play
+            && self.rows().get(self.selected).is_some_and(|row| row.can_reset);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let hint = |ui: &mut egui::Ui, prompt: Prompt, text: &str| {
                 let chips = prompt.chips(mode);
@@ -672,6 +687,9 @@ impl App {
                 }
                 hint(ui, Prompt::Change, "CHANGE");
                 hint(ui, Prompt::Move, "MOVE");
+                if can_reset {
+                    hint(ui, Prompt::Reset, "RESET");
+                }
             }
             hint(ui, Prompt::Page, "PAGE");
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
@@ -761,8 +779,14 @@ impl App {
                         ui.spacing_mut().item_spacing.y = 3.0;
                         for (n, row) in rows.iter().enumerate() {
                             let selected = n == self.selected;
-                            let (response, event) =
-                                style::row(ui, &row.label, &row.control, selected && self.side.is_none(), row.flag);
+                            let (response, event) = style::row(
+                                ui,
+                                &row.label,
+                                &row.control,
+                                selected && self.side.is_none(),
+                                row.flag,
+                                row.can_reset,
+                            );
                             if selected && self.scroll_to_selected {
                                 response.scroll_to_me(None);
                             }

@@ -1,5 +1,5 @@
 //! Launch Options: environment variables set on the game's process. They are
-//! kept in the launcher's config; `linux.env` is never written.
+//! kept in the launcher's config and passed to the game.
 
 use super::{Action, App, MenuRow};
 use crate::style::{self, Control, Event, shown};
@@ -15,6 +15,60 @@ use launcher::{
 /// Ordered amounts get a slider, names a picker.
 fn is_amount(option: &LaunchOption) -> bool {
     matches!(option.env, "LARP_FRAME_GENERATION" | "LARP_FRAME_RATE")
+}
+
+fn slider_axis(values: &[String]) -> Vec<String> {
+    let mut axis: Vec<_> = values
+        .iter()
+        .filter(|value| !value.eq_ignore_ascii_case("default"))
+        .cloned()
+        .collect();
+    axis.sort_by(|a, b| slider_number(a).total_cmp(&slider_number(b)));
+    axis
+}
+
+fn slider_number(value: &str) -> f64 {
+    match value.to_ascii_lowercase().as_str() {
+        "off" | "none" => 0.0,
+        _ => value
+            .trim_end_matches(['x', '%'])
+            .parse()
+            .unwrap_or(f64::INFINITY),
+    }
+}
+
+fn empty_slider_value(value: &str) -> bool {
+    matches!(value.to_ascii_lowercase().as_str(), "off" | "none")
+        || value.parse::<f64>().is_ok_and(|n| n == 0.0)
+}
+
+fn slider_index(axis: &[String], value: Option<&str>) -> Option<usize> {
+    value.and_then(|value| {
+        axis.iter()
+            .position(|step| step.eq_ignore_ascii_case(value))
+    })
+}
+
+fn unknown_default_step(axis: &[String]) -> usize {
+    axis.iter()
+        .position(|value| value == "1")
+        .unwrap_or(axis.len() / 2)
+}
+
+fn step_axis(axis: &[String], now: usize, by: i32) -> usize {
+    (now as i32 + by).clamp(0, axis.len() as i32 - 1) as usize
+}
+
+fn step_effective(axis: &[String], now: Option<usize>, by: i32) -> usize {
+    now.map_or_else(
+        || unknown_default_step(axis),
+        |index| step_axis(axis, index, by),
+    )
+}
+
+fn reset_override(launch: &mut Vars, custom: &mut Vars, var: &str) {
+    launch.remove(var);
+    custom.remove(var);
 }
 
 /// Whether a launch option's row is left out: the frame generator means
@@ -40,20 +94,20 @@ impl App {
     fn value_text(chosen: Option<&String>, fallback: &Option<(String, env::Source)>) -> String {
         match (chosen, fallback) {
             (Some(value), _) => shown(value),
-            (None, Some((value, source))) => shown(&format!("{value} ({})", source.tag())),
-            (None, None) => "Auto".to_owned(),
+            (None, Some((value, _))) => shown(value),
+            (None, None) => "Default".to_owned(),
         }
     }
 
-    /// The row's side note: where the value comes from and how to get back to linux.env's.
+    /// The row's side note: what the launcher passes by default.
     fn source_note(&self, var: &str, fallback: &Option<(String, env::Source)>) -> String {
-        let file = self.linux_env.get(var).filter(|v| !v.is_empty());
-        match (self.set_here(var), fallback, file) {
-            (Some(_), _, Some(file)) => format!("Set in Leek Launcher. linux.env has {file}; reset to get that back."),
-            (Some(_), Some((value, source)), None) => format!("Set in Leek Launcher. Without it: {value}, from {}.", source.name()),
-            (Some(_), None, None) => "Set in Leek Launcher. Nothing else sets it.".to_owned(),
-            (None, Some((value, source)), _) => format!("Now: {value}, from {}.", source.name()),
-            (None, None, _) => "Nothing sets it, so LARP and your game settings decide.".to_owned(),
+        match (self.set_here(var), fallback) {
+            (Some(_), Some((value, _))) => {
+                format!("Set in Leek Launcher. Default: {}.", shown(value))
+            }
+            (Some(_), None) => "Set in Leek Launcher. Default: Game decides.".to_owned(),
+            (None, Some((value, _))) => format!("Default: {}.", shown(value)),
+            (None, None) => "Default: Game decides.".to_owned(),
         }
     }
 
@@ -67,6 +121,7 @@ impl App {
             warning: None,
             flag: false,
             footnote,
+            can_reset: off,
         };
         let mut gamemode = toggle(
             Action::GameMode,
@@ -88,48 +143,71 @@ impl App {
             "Applies on next launch.".to_owned(),
         );
         let mut rows = vec![gamemode, crash];
-        let generation = env::effective("LARP_FRAME_GENERATION", &entry.launch, &self.linux_env, &self.data_home);
+        let generation = env::effective(
+            "LARP_FRAME_GENERATION",
+            &entry.launch,
+            &self.linux_env,
+            &self.data_home,
+        );
         let hidden = generation.as_ref().map(|(value, _)| value.as_str());
-        rows.extend(LAUNCH_OPTIONS.iter().enumerate().filter(|(_, o)| !is_hidden(o.env, hidden)).map(|(n, option)| {
-            let chosen = entry.launch.get(option.env);
-            let fallback = self.without_launcher(option.env);
-            let text = Self::value_text(chosen, &fallback);
-            let (action, control) = if option.values.is_empty() {
-                (
-                    Action::Var(option.env.to_owned()),
-                    Control::Button { value: text, action: "EDIT".to_owned() },
-                )
-            } else if is_amount(option) {
-                // step 0 is "auto"; an "off" after it is empty too
-                let empty = 1 + usize::from(style::is_neutral(option.values[0]));
-                // unset here: the bar shows what linux.env gives the game
-                let at = |v: &String| option.values.iter().position(|c| c == v).map(|i| i + 1);
-                let index = match chosen {
-                    None => Some(fallback.as_ref().and_then(|(v, _)| at(v)).unwrap_or(0)),
-                    Some(v) => at(v),
-                };
-                (
-                    Action::Launch(n),
-                    Control::Slider { index, len: option.values.len() + 1, empty, text },
-                )
-            } else {
-                (Action::Launch(n), Control::Pick(text))
-            };
-            MenuRow {
-                action,
-                label: option.label.to_owned(),
-                control,
-                about: option.about.to_owned(),
-                warning: None,
-                flag: false,
-                footnote: format!(
-                    "{}\nApplies on next launch.\nVariable: {}",
-                    self.source_note(option.env, &fallback),
-                    option.env
-                ),
-            }
-        }));
-        // what linux.env sets that has no row of its own
+        rows.extend(
+            LAUNCH_OPTIONS
+                .iter()
+                .enumerate()
+                .filter(|(_, o)| !is_hidden(o.env, hidden))
+                .map(|(n, option)| {
+                    let chosen = self.set_here(option.env);
+                    let fallback = self.without_launcher(option.env);
+                    let text = Self::value_text(chosen, &fallback);
+                    let (action, control) = if option.values.is_empty() {
+                        (
+                            Action::Var(option.env.to_owned()),
+                            Control::Button {
+                                value: text,
+                                action: "EDIT".to_owned(),
+                            },
+                        )
+                    } else if is_amount(option) {
+                        let values: Vec<String> = option
+                            .values
+                            .iter()
+                            .map(|value| (*value).to_owned())
+                            .collect();
+                        let axis = slider_axis(&values);
+                        let effective = chosen
+                            .cloned()
+                            .or_else(|| fallback.as_ref().map(|(value, _)| value.clone()));
+                        let index = slider_index(&axis, effective.as_deref());
+                        let empty = index.is_some_and(|i| empty_slider_value(&axis[i]));
+                        (
+                            Action::Launch(n),
+                            Control::Slider {
+                                index,
+                                len: axis.len(),
+                                empty,
+                                text,
+                            },
+                        )
+                    } else {
+                        (Action::Launch(n), Control::Pick(text))
+                    };
+                    MenuRow {
+                        action,
+                        label: option.label.to_owned(),
+                        control,
+                        about: option.about.to_owned(),
+                        warning: None,
+                        flag: false,
+                        footnote: format!(
+                            "{}\nApplies on next launch.\nVariable: {}",
+                            self.source_note(option.env, &fallback),
+                            option.env
+                        ),
+                        can_reset: self.set_here(option.env).is_some(),
+                    }
+                }),
+        );
+        // Environment variables that have no row of their own
         rows.extend(env::extra_names(&self.linux_env).into_iter().map(|name| {
             let fallback = self.without_launcher(name);
             MenuRow {
@@ -139,10 +217,11 @@ impl App {
                     value: Self::value_text(self.set_here(name), &fallback),
                     action: "EDIT".to_owned(),
                 },
-                about: "Set by your linux.env. Change it here and the launcher passes your value on top of it; linux.env is not edited.".to_owned(),
+                about: "A saved launch option. Change it here and the launcher passes your value to the game.".to_owned(),
                 warning: None,
                 flag: false,
                 footnote: format!("{}\nApplies on next launch.", self.source_note(name, &fallback)),
+                can_reset: self.set_here(name).is_some(),
             }
         }));
         let custom = &entry.custom;
@@ -154,10 +233,11 @@ impl App {
                 value: if custom.is_empty() { "none set".to_owned() } else { format!("{} set", custom.len()) },
                 action: "EDIT".to_owned(),
             },
-            about: "Any other environment variables for the game: add, change or remove NAME=VALUE pairs. They are passed on top of the options above, and win over linux.env, which the launcher never edits.".to_owned(),
+            about: "Any other environment variables for the game: add, change or remove NAME=VALUE pairs. They are passed on top of the options above.".to_owned(),
             warning: None,
             flag: false,
             footnote: format!("Applies on next launch.\n{}", list.join("\n")),
+            can_reset: false,
         });
         rows
     }
@@ -169,39 +249,92 @@ impl App {
             .cloned()
             .or_else(|| self.without_launcher(var).map(|(v, _)| v))
             .unwrap_or_default();
-        self.custom = Some(Editor { only: Some(var.to_owned()), value, ..Editor::default() });
+        self.custom = Some(Editor {
+            only: Some(var.to_owned()),
+            value,
+            ..Editor::default()
+        });
     }
 
     pub(super) fn toggle_wrapper(&mut self, crash_log: bool) {
         let entry = self.config.entry_mut();
-        let flag = if crash_log { &mut entry.no_crash_log } else { &mut entry.no_gamemode };
+        let flag = if crash_log {
+            &mut entry.no_crash_log
+        } else {
+            &mut entry.no_gamemode
+        };
         *flag = !*flag;
+        self.save_config();
+    }
+
+    pub(super) fn reset_wrapper(&mut self, crash_log: bool) {
+        let entry = self.config.entry_mut();
+        let flag = if crash_log {
+            &mut entry.no_crash_log
+        } else {
+            &mut entry.no_gamemode
+        };
+        *flag = false;
         self.save_config();
     }
 
     pub(super) fn change_option(&mut self, n: usize, event: Event) {
         let option = &LAUNCH_OPTIONS[n];
-        // 0 is "auto", then the values
+        if matches!(event, Event::Reset) {
+            let entry = self.config.entry_mut();
+            reset_override(&mut entry.launch, &mut entry.custom, option.env);
+            self.save_config();
+            return;
+        }
+        if is_amount(option) {
+            let values: Vec<String> = option
+                .values
+                .iter()
+                .map(|value| (*value).to_owned())
+                .collect();
+            let axis = slider_axis(&values);
+            let effective = self
+                .set_here(option.env)
+                .cloned()
+                .or_else(|| self.without_launcher(option.env).map(|(value, _)| value));
+            let now = slider_index(&axis, effective.as_deref());
+            let next = match event {
+                Event::Set(i) => i.min(axis.len() - 1),
+                Event::Step(by) => step_effective(&axis, now, by),
+                Event::Activate => step_effective(&axis, now, 1),
+                Event::Reset => unreachable!(),
+            };
+            let entry = self.config.entry_mut();
+            entry.custom.remove(option.env);
+            entry
+                .launch
+                .insert(option.env.to_owned(), axis[next].clone());
+            self.save_config();
+            return;
+        }
         let len = option.values.len() as i32 + 1;
         let now = self
             .config
             .entry()
             .launch
             .get(option.env)
+            .or_else(|| self.config.entry().custom.get(option.env))
             .and_then(|v| option.values.iter().position(|c| c == v))
             .map_or(0, |i| i as i32 + 1);
         let next = match event {
             Event::Set(i) => (i as i32).clamp(0, len - 1),
-            Event::Step(by) if is_amount(option) => (now + by).clamp(0, len - 1),
             Event::Step(by) => (now + by).rem_euclid(len),
             Event::Activate => (now + 1) % len,
+            Event::Reset => unreachable!(),
         };
         if next == now {
             return;
         }
+        let entry = self.config.entry_mut();
+        entry.custom.remove(option.env);
         match next {
-            0 => self.config.entry_mut().launch.remove(option.env),
-            i => self.config.entry_mut().launch.insert(
+            0 => entry.launch.remove(option.env),
+            i => entry.launch.insert(
                 option.env.to_owned(),
                 option.values[i as usize - 1].to_owned(),
             ),
@@ -269,7 +402,7 @@ impl App {
                             Err(error) => editor.error = error,
                         }
                     }
-                    if button(ui, "RESET TO LINUX.ENV") {
+                    if button(ui, "RESET") {
                         launch.remove(&name);
                         custom.remove(&name);
                         (changed, done) = (true, true);
@@ -286,7 +419,7 @@ impl App {
             ui.painter().rect_filled(rect, 0.0, style::PINK);
             ui.add_space(8.0);
             ui.label(
-                RichText::new("Environment variables for the game, on top of the options above. They win over linux.env. Applies on next launch.")
+                RichText::new("Environment variables for the game, on top of the options above. Applies on next launch.")
                     .size(13.0)
                     .color(style::DIM),
             );
@@ -359,7 +492,69 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::is_hidden;
+    use super::{
+        empty_slider_value, is_amount, is_hidden, reset_override, slider_axis, slider_index,
+        slider_number, step_axis, step_effective,
+    };
+    use launcher::runtime::Vars;
+
+    #[test]
+    fn every_launch_slider_has_one_monotonic_position_per_value() {
+        use launcher::runtime::larp::env::LAUNCH_OPTIONS;
+
+        for option in LAUNCH_OPTIONS.iter().filter(|option| is_amount(option)) {
+            let axis = slider_axis(
+                &option
+                    .values
+                    .iter()
+                    .map(|v| (*v).to_owned())
+                    .collect::<Vec<_>>(),
+            );
+            assert!(
+                axis.windows(2)
+                    .all(|pair| slider_number(&pair[0]) < slider_number(&pair[1]))
+            );
+            assert_eq!(axis.len(), option.values.len());
+        }
+    }
+
+    #[test]
+    fn an_unset_frame_cap_uses_its_effective_value_and_steps_to_neighbors() {
+        use launcher::runtime::larp::env::LAUNCH_OPTIONS;
+
+        let option = LAUNCH_OPTIONS
+            .iter()
+            .find(|option| option.env == "LARP_FRAME_RATE")
+            .unwrap();
+        let axis = slider_axis(
+            &option
+                .values
+                .iter()
+                .map(|v| (*v).to_owned())
+                .collect::<Vec<_>>(),
+        );
+        let auto_index = slider_index(&axis, Some("60")).unwrap();
+        assert_eq!(axis[auto_index], "60");
+        assert_eq!(axis[step_axis(&axis, auto_index, 1)], "120");
+        assert_eq!(axis[step_axis(&axis, auto_index, -1)], "40");
+        assert_eq!(axis[step_effective(&axis, None, -1)], "60");
+        assert_eq!(axis[step_effective(&axis, None, 1)], "60");
+    }
+
+    #[test]
+    fn off_is_empty_but_a_thirty_fps_cap_is_not() {
+        assert!(empty_slider_value("off"));
+        assert!(!empty_slider_value("30"));
+    }
+
+    #[test]
+    fn reset_removes_launcher_and_custom_values() {
+        let mut launch = Vars::from([("LARP_FRAME_RATE".to_owned(), "120".to_owned())]);
+        let mut custom = Vars::from([("LARP_FRAME_RATE".to_owned(), "240".to_owned())]);
+        reset_override(&mut launch, &mut custom, "LARP_FRAME_RATE");
+        assert!(!launch.contains_key("LARP_FRAME_RATE"));
+        assert!(!custom.contains_key("LARP_FRAME_RATE"));
+    }
 
     #[test]
     fn the_generator_row_shows_only_while_frame_generation_is_on() {

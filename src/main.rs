@@ -33,7 +33,7 @@ fn print_launch(dir: &std::path::Path, data: Option<&std::path::Path>) -> anyhow
         println!("  {name}={value}");
     }
     if !plan.overlay.is_empty() {
-        println!("set in a copy of linux.env (it would win over the environment):");
+        println!("overrides the environment for this launch:");
         for (name, value) in &plan.overlay {
             println!("  {name}={value}");
         }
