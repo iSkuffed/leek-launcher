@@ -36,6 +36,7 @@ pub enum Prompt {
     Back,
     Move,
     Change,
+    AddKey,
     Reset,
     TabPrev,
     TabNext,
@@ -56,6 +57,8 @@ impl Prompt {
             (Self::Move, Mode::Pad) => &[DpadVertical],
             (Self::Change, Mode::Keyboard) => &[Key("⏴"), Key("⏵")],
             (Self::Change, Mode::Pad) => &[DpadHorizontal],
+            (Self::AddKey, Mode::Keyboard) => &[Key("⏵")],
+            (Self::AddKey, Mode::Pad) => &[DpadHorizontal],
             (Self::Reset, Mode::Keyboard) => &[Key("Del")],
             (Self::Reset, Mode::Pad) => &[X],
             (Self::TabPrev, Mode::Keyboard) => &[Key("Q")],
@@ -64,7 +67,7 @@ impl Prompt {
             (Self::TabNext, Mode::Pad) => &[Rb],
             (Self::Tabs, Mode::Keyboard) => &[Key("Q"), Key("E")],
             (Self::Tabs, Mode::Pad) => &[Lb, Rb],
-            (Self::Page, Mode::Keyboard) => &[Key("1-4")],
+            (Self::Page, Mode::Keyboard) => &[Key("1-5")],
             (Self::Page, Mode::Pad) => &[Lt, Rt],
         }
     }

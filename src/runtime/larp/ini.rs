@@ -128,7 +128,7 @@ fn add(
 
 /// The value's place within the text after `=`, and the value itself. A `;` or
 /// `#` starts a comment, except inside a quoted value.
-fn split_value(body: &[u8]) -> (Range<usize>, String) {
+pub(super) fn split_value(body: &[u8]) -> (Range<usize>, String) {
     let is_comment = |b: &u8| matches!(b, b';' | b'#');
     let lead = body.len() - body.trim_ascii_start().len();
     let text = |range: Range<usize>| String::from_utf8_lossy(&body[range]).into_owned();
@@ -207,10 +207,17 @@ pub fn write(path: &Path, key: &str, value: &str) -> Result<()> {
     if new == old {
         return Ok(());
     }
+    save(&path, &new)
+}
+
+/// Replaces `path` with `bytes` in one step, or makes it. The file keeps its mode.
+pub fn save(path: &Path, bytes: &[u8]) -> Result<()> {
+    let path = path.canonicalize().unwrap_or_else(|_| path.to_owned());
     let temp = path.with_extension("ini.new");
-    std::fs::write(&temp, new)?;
-    // the file keeps its mode
-    std::fs::set_permissions(&temp, path.metadata()?.permissions())?;
+    std::fs::write(&temp, bytes)?;
+    if let Ok(old) = path.metadata() {
+        std::fs::set_permissions(&temp, old.permissions())?;
+    }
     std::fs::rename(&temp, &path)?;
     Ok(())
 }

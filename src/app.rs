@@ -2,6 +2,7 @@
 //! work. The pages themselves are in `app/`.
 
 pub mod chrome;
+mod controls;
 mod focus;
 mod glyphs;
 mod haze;
@@ -56,13 +57,15 @@ enum Page {
     Play,
     Settings,
     Options,
+    Controls,
     Install,
 }
 
-const PAGES: [(Page, &str, &str); 4] = [
+const PAGES: [(Page, &str, &str); 5] = [
     (Page::Play, "▶", "Play"),
     (Page::Settings, "⚙", "Game Settings"),
     (Page::Options, "⚡", "Launch Options"),
+    (Page::Controls, "⌨", "Controls"),
     (Page::Install, "⬇", "Install"),
 ];
 
@@ -77,6 +80,7 @@ enum Action {
     GameMode,
     CrashLog,
     Install(install::Row),
+    Controls(controls::Row),
 }
 
 struct MenuRow {
@@ -145,6 +149,7 @@ pub struct App {
     selected: usize,
     scroll_to_selected: bool,
     settings: settings::Settings,
+    controls: controls::Controls,
     play: play::Play,
     install: install::Install,
     updates: updates::Updates,
@@ -206,6 +211,7 @@ impl App {
         let page = match options.page.as_str() {
             "settings" => Page::Settings,
             "options" => Page::Options,
+            "controls" => Page::Controls,
             "install" => Page::Install,
             _ => Page::Play,
         };
@@ -225,6 +231,7 @@ impl App {
             selected: 0,
             scroll_to_selected: false,
             settings: settings::Settings::default(),
+            controls: controls::Controls::default(),
             play: play::Play::default(),
             install: install::Install::default(),
             updates: updates::Updates::default(),
@@ -253,6 +260,9 @@ impl App {
         self.tab = 0;
         self.selected = 0;
         self.scroll_to_selected = true;
+        if page == Page::Controls {
+            self.read_controls();
+        }
         if page == Page::Install {
             self.builds = self.config.runtime.detect(&config::home());
             self.fetch_releases(false);
@@ -329,6 +339,7 @@ impl App {
             Page::Play => Vec::new(),
             Page::Settings => self.setting_rows(),
             Page::Options => self.option_rows(),
+            Page::Controls => self.control_rows(),
             Page::Install => self.install_rows(),
         }
     }
@@ -352,12 +363,14 @@ impl App {
             Action::GameMode => self.toggle_wrapper(false),
             Action::CrashLog => self.toggle_wrapper(true),
             Action::Install(row) => self.change_install(*row, event),
+            Action::Controls(row) => self.change_control(*row, event),
         }
     }
 
     fn tab_names(&self) -> Vec<String> {
         match self.page {
             Page::Settings => self.settings.tabs(),
+            Page::Controls => self.controls.tabs(),
             _ => Vec::new(),
         }
     }
@@ -385,7 +398,7 @@ impl App {
         });
         let pressed = |key| ctx.input_mut(|i| i.consume_key(Modifiers::NONE, key));
         let mut navs = Vec::new();
-        for (n, key) in [Key::Num1, Key::Num2, Key::Num3, Key::Num4]
+        for (n, key) in [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5]
             .into_iter()
             .enumerate()
         {
@@ -444,7 +457,7 @@ impl App {
             _ if self.page == Page::Play => {}
             Nav::TabPrev => self.turn_tab(-1),
             Nav::TabNext => self.turn_tab(1),
-            Nav::Up | Nav::Down | Nav::Left | Nav::Right | Nav::Select => self.in_rows(nav),
+            Nav::Up | Nav::Down | Nav::Left | Nav::Right | Nav::Select | Nav::Reset => self.in_rows(nav),
             _ => {}
         }
     }
@@ -507,6 +520,12 @@ impl App {
                 self.custom = None;
             }
             return;
+        }
+        if self.controls.capturing() {
+            // the keys were taken in `raw_input_hook`; only the pad is left
+            let (focused, now) = ctx.input(|i| (i.focused, i.time));
+            let navs = self.pad.poll(focused, self.game_running(), now);
+            return self.capture_pad(&navs);
         }
         let (mut navs, used_keyboard) = Self::keys(ctx);
         if used_keyboard {
@@ -658,9 +677,16 @@ impl App {
 
     fn footer(&mut self, ui: &mut egui::Ui) {
         let mode = self.pad.mode();
-        let can_reset = self.side.is_none()
-            && self.page != Page::Play
-            && self.rows().get(self.selected).is_some_and(|row| row.can_reset);
+        // the row the hints are about
+        let row = (self.side.is_none() && self.page != Page::Play)
+            .then(|| self.rows().into_iter().nth(self.selected))
+            .flatten();
+        let can_reset = row.as_ref().is_some_and(|row| row.can_reset);
+        // a binding row, and whether it takes another key
+        let binding = match row.map(|row| row.control) {
+            Some(Control::Keys { add, .. }) => Some(add),
+            _ => None,
+        };
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let hint = |ui: &mut egui::Ui, prompt: Prompt, text: &str| {
                 let chips = prompt.chips(mode);
@@ -673,6 +699,11 @@ impl App {
                 }
                 ui.add_space(14.0);
             };
+            if self.controls.capturing() {
+                hint(ui, Prompt::Back, "CANCEL");
+                hint(ui, Prompt::Reset, "NO KEY");
+                return;
+            }
             if self.side.is_some() {
                 hint(ui, Prompt::Select, "SELECT");
                 hint(ui, Prompt::Move, "MOVE");
@@ -680,12 +711,16 @@ impl App {
                 hint(ui, Prompt::Play, "PLAY");
                 hint(ui, Prompt::Back, "SIDEBAR");
             } else {
-                hint(ui, Prompt::Select, "SELECT");
+                hint(ui, Prompt::Select, if binding.is_some() { "CHANGE" } else { "SELECT" });
                 hint(ui, Prompt::Back, "SIDEBAR");
                 if self.tab_names().len() > 1 {
                     hint(ui, Prompt::Tabs, "TAB");
                 }
-                hint(ui, Prompt::Change, "CHANGE");
+                match binding {
+                    Some(true) => hint(ui, Prompt::AddKey, "ADD KEY"),
+                    Some(false) => {}
+                    None => hint(ui, Prompt::Change, "CHANGE"),
+                }
                 hint(ui, Prompt::Move, "MOVE");
                 if can_reset {
                     hint(ui, Prompt::Reset, "RESET");
@@ -716,13 +751,15 @@ impl App {
             ui.scope(|ui| {
                 ui.spacing_mut().interact_size.y = 34.0;
                 ui.horizontal(|ui| {
+                    // many tabs still have to fit the smallest window
+                    let gap = if tabs.len() > 6 { 5.0 } else { 10.0 };
                     for &chip in Prompt::TabPrev.chips(mode) {
                         if glyphs::chip(ui, chip).clicked() {
                             self.turn_tab(-1);
                         }
                     }
                     for (n, name) in tabs.iter().enumerate() {
-                        ui.add_space(10.0);
+                        ui.add_space(gap);
                         let on = n == self.tab;
                         let color = if on { style::TEXT } else { style::DIM };
                         let tab = ui.add(
@@ -747,7 +784,7 @@ impl App {
                             self.scroll_to_selected = true;
                         }
                     }
-                    ui.add_space(10.0);
+                    ui.add_space(gap);
                     for &chip in Prompt::TabNext.chips(mode) {
                         if glyphs::chip(ui, chip).clicked() {
                             self.turn_tab(1);
@@ -800,7 +837,10 @@ impl App {
                     });
             });
             ui.add_space(20.0);
-            ui.vertical(|ui| detail(ui, &rows[self.selected]));
+            ui.vertical(|ui| match self.page {
+                Page::Controls => self.controls_detail(ui, &rows[self.selected]),
+                _ => detail(ui, &rows[self.selected]),
+            });
         });
         self.scroll_to_selected = false;
         if let Some((n, event)) = happened {
@@ -843,6 +883,7 @@ fn detail(ui: &mut egui::Ui, row: &MenuRow) {
 impl eframe::App for App {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         chrome::release_after_grab(ctx, raw_input);
+        self.capture_input(raw_input);
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -851,6 +892,7 @@ impl eframe::App for App {
         self.watch();
         self.settings.refresh(&self.data_home);
         self.input(ctx);
+        self.watch_controls(ctx);
 
         egui::SidePanel::left("pages")
             .exact_width(236.0)
