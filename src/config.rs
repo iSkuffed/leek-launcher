@@ -47,6 +47,40 @@ impl Config {
     pub fn entry_mut(&mut self) -> &mut Entry {
         self.runtimes.entry(self.runtime).or_default()
     }
+
+    /// Fills in the runtime folder and the game where they are unset or gone,
+    /// from `builds` (this runtime's, newest first) and what is on disk. What
+    /// is set and still there is left alone. Returns what it set.
+    pub fn adopt(&mut self, builds: &[PathBuf], home: &Path, linux_env: &Vars) -> Adopted {
+        let runtime = self.runtime;
+        let mut adopted = Adopted::default();
+        let kept = self.entry().dir.clone().filter(|d| runtime.is_dir(d));
+        if kept.is_none()
+            && let Some(dir) = builds.first()
+        {
+            self.entry_mut().dir = Some(dir.clone());
+            adopted.runtime_dir = Some(dir.clone());
+        }
+        if self.game_exe.as_ref().is_none_or(|p| !p.is_file()) {
+            // the chosen build's own scripts first, then the other builds'
+            let dirs: Vec<&Path> = (self.entry().dir.iter().chain(builds))
+                .map(PathBuf::as_path)
+                .collect();
+            let hints = runtime.game_hints(&dirs, linux_env, home);
+            if let Some(exe) = crate::game::find_exe(home, &hints) {
+                self.game_exe = Some(exe.clone());
+                adopted.game_exe = Some(exe);
+            }
+        }
+        adopted
+    }
+}
+
+/// What `Config::adopt` set.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Adopted {
+    pub runtime_dir: Option<PathBuf>,
+    pub game_exe: Option<PathBuf>,
 }
 
 const FILE: &str = "config.toml";
@@ -123,5 +157,78 @@ mod tests {
             Some(Path::new("/vodka"))
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn fake_larp(dir: &Path) {
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        std::fs::create_dir_all(dir.join("linux")).unwrap();
+        std::fs::write(dir.join("bin/larp.exe"), "").unwrap();
+        std::fs::write(dir.join("linux/run.sh"), "").unwrap();
+    }
+
+    #[test]
+    fn adopting_fills_gaps_and_keeps_what_is_set_and_there() {
+        let home = Path::new(env!("CARGO_MANIFEST_DIR")).join("scratch/test-adopt");
+        let _ = std::fs::remove_dir_all(&home);
+        let (a, b) = (home.join("Downloads/a"), home.join("Downloads/b"));
+        fake_larp(&a);
+        fake_larp(&b);
+        let exe = home.join("Games/GTA/game").join(crate::game::EXE);
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, "").unwrap();
+        // the player's own files, which detection must not touch
+        let settings = home.join(".local/share/larp/data/X/settings.ini");
+        let env = home.join(".config/larp/linux.env");
+        for (file, text) in [
+            (&settings, "[a]\nx = default\n"),
+            (&env, "LARP_REFLEX=on\n"),
+        ] {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        }
+        let before = [&settings, &env].map(|f| {
+            (
+                std::fs::read(f).unwrap(),
+                f.metadata().unwrap().modified().unwrap(),
+            )
+        });
+
+        let builds = vec![a.clone(), b.clone()];
+        let mut config = Config::default();
+        let adopted = config.adopt(&builds, &home, &Vars::new());
+        assert_eq!(adopted.runtime_dir.as_deref(), Some(a.as_path()));
+        assert_eq!(adopted.game_exe.as_deref(), Some(exe.as_path()));
+        assert_eq!(config.entry().dir.as_deref(), Some(a.as_path()));
+
+        // set and still there: nothing is replaced
+        config.entry_mut().dir = Some(b.clone());
+        assert_eq!(
+            config.adopt(&builds, &home, &Vars::new()),
+            Adopted::default()
+        );
+        assert_eq!(config.entry().dir.as_deref(), Some(b.as_path()));
+
+        // gone: replaced
+        std::fs::remove_dir_all(&b).unwrap();
+        config.game_exe = Some(home.join("moved.exe"));
+        let adopted = config.adopt(&builds[..1], &home, &Vars::new());
+        assert_eq!(adopted.runtime_dir.as_deref(), Some(a.as_path()));
+        assert_eq!(adopted.game_exe.as_deref(), Some(exe.as_path()));
+
+        // nothing to find: nothing set
+        let mut empty = Config::default();
+        assert_eq!(
+            empty.adopt(&[], &home.join("void"), &Vars::new()),
+            Adopted::default()
+        );
+
+        let after = [&settings, &env].map(|f| {
+            (
+                std::fs::read(f).unwrap(),
+                f.metadata().unwrap().modified().unwrap(),
+            )
+        });
+        assert_eq!(before, after);
+        std::fs::remove_dir_all(&home).unwrap();
     }
 }

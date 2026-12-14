@@ -8,13 +8,14 @@ use launcher::{
     update,
 };
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, atomic::AtomicU64, atomic::Ordering},
 };
 
 #[derive(Clone, Copy)]
 pub(super) enum Row {
     RuntimeDir,
+    Build,
     GameExe,
     Channel,
     InstallDir,
@@ -204,6 +205,8 @@ impl App {
                 Some("That folder no longer holds bin/larp.exe and linux/run.sh.".to_owned());
         }
 
+        let build = self.build_row(&row);
+
         let mut game = row(
             Row::GameExe,
             "Game",
@@ -298,7 +301,9 @@ impl App {
         );
         vise_row.footnote = "Works with game build 1.0.2.1. Offline single-player only.".to_owned();
 
-        let mut rows = vec![larp, game, channel, folder, download, setup, vise_row];
+        let mut rows = vec![larp];
+        rows.extend(build);
+        rows.extend([game, channel, folder, download, setup, vise_row]);
         if let Some(vise::State::Installed { enabled, .. }) = self.vise_state() {
             rows.push(row(
                 Row::ViseSwitch,
@@ -326,8 +331,78 @@ impl App {
         rows
     }
 
+    /// Which of the LARP folders found on this machine is in use; only when
+    /// there is more than one to choose from.
+    fn build_row(&self, row: &impl Fn(Row, &str, Control, &str) -> MenuRow) -> Option<MenuRow> {
+        if self.builds.len() < 2 {
+            return None;
+        }
+        let name = |dir: &Path| {
+            dir.file_name()
+                .map_or_else(|| short(dir), |n| n.to_string_lossy().into_owned())
+        };
+        let now = self.build_index();
+        let text = match (now, self.config.entry().dir.as_deref()) {
+            (Some(i), Some(dir)) => format!("{} ({} of {})", name(dir), i + 1, self.builds.len()),
+            _ => format!("{} found", self.builds.len()),
+        };
+        let mut build = row(
+            Row::Build,
+            "LARP build",
+            Control::Pick(text),
+            "Several LARP folders were found on this machine, the newest first. Switching changes which one Play starts; your game settings and launch options belong to LARP's data folder, not to a build, and stay as they are.",
+        );
+        build.footnote = self
+            .builds
+            .iter()
+            .map(|dir| {
+                format!(
+                    "{}{}",
+                    if Some(dir.as_path()) == self.config.entry().dir.as_deref() {
+                        "> "
+                    } else {
+                        "  "
+                    },
+                    short(dir)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        Some(build)
+    }
+
+    fn build_index(&self) -> Option<usize> {
+        let dir = self.config.entry().dir.as_deref()?;
+        self.builds.iter().position(|b| b == dir)
+    }
+
     pub(super) fn change_install(&mut self, row: Row, event: Event) {
         match (row, event) {
+            (Row::Build, event) => {
+                let len = self.builds.len() as i32;
+                let now = self.build_index().map(|i| i as i32);
+                let next = match (event, now) {
+                    (Event::Set(i), _) => i as i32,
+                    (Event::Step(by), Some(now)) => now + by,
+                    (Event::Step(by), None) => {
+                        if by < 0 {
+                            len - 1
+                        } else {
+                            0
+                        }
+                    }
+                    (Event::Activate, now) => now.map_or(0, |n| n + 1),
+                };
+                if let Some(dir) = self
+                    .builds
+                    .get(next.rem_euclid(len.max(1)) as usize)
+                    .cloned()
+                {
+                    self.message = format!("Using {}", short(&dir));
+                    self.config.entry_mut().dir = Some(dir);
+                    self.save_config();
+                }
+            }
             (Row::Channel, _) => {
                 let entry = self.config.entry_mut();
                 entry.prerelease = !entry.prerelease;

@@ -124,6 +124,8 @@ pub struct App {
     config: Config,
     linux_env: Vars,
     data_home: PathBuf,
+    /// The runtime's folders found on this machine, newest first.
+    builds: Vec<PathBuf>,
     page: Page,
     tab: usize,
     selected: usize,
@@ -154,6 +156,18 @@ fn short(path: &Path) -> String {
     }
 }
 
+/// "Found LARP at ~/x and GTA VI at ~/y", for what detection set.
+fn found_message(runtime: Runtime, adopted: &config::Adopted) -> String {
+    let mut found = Vec::new();
+    if let Some(dir) = &adopted.runtime_dir {
+        found.push(format!("{} at {}", runtime.name(), short(dir)));
+    }
+    if let Some(exe) = &adopted.game_exe {
+        found.push(format!("GTA VI at {}", short(exe)));
+    }
+    format!("Found {}", found.join(" and "))
+}
+
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, paths: Paths, options: Options) -> Self {
         style::install(&cc.egui_ctx);
@@ -163,12 +177,17 @@ impl App {
             .data_dir
             .clone()
             .unwrap_or_else(|| env::data_home(&linux_env));
-        // someone who already runs LARP has the game's path written down there
-        if config.game_exe.is_none() {
-            config.game_exe = linux_env
-                .get("LARP_GAME_EXE")
-                .map(PathBuf::from)
-                .filter(|p| p.is_file());
+        // someone who already has LARP and the game keeps what they set
+        let home = config::home();
+        let builds = config.runtime.detect(&home);
+        let adopted = config.adopt(&builds, &home, &linux_env);
+        let mut message = problem.unwrap_or_default();
+        if adopted != config::Adopted::default() {
+            if let Err(error) = config::save(&paths.config, &config) {
+                message = format!("Not saved: {error:#}");
+            } else {
+                message = found_message(config.runtime, &adopted);
+            }
         }
         let page = match options.page.as_str() {
             "settings" => Page::Settings,
@@ -185,6 +204,7 @@ impl App {
             config,
             linux_env,
             data_home,
+            builds,
             page: Page::Play,
             tab: 0,
             selected: 0,
@@ -203,7 +223,7 @@ impl App {
             dialog_open: false,
             sender,
             receiver,
-            message: problem.unwrap_or_default(),
+            message,
         };
         app.go(page);
         if !app.config.update_check_off {
@@ -218,6 +238,7 @@ impl App {
         self.selected = 0;
         self.scroll_to_selected = true;
         if page == Page::Install {
+            self.builds = self.config.runtime.detect(&config::home());
             self.fetch_releases(false);
         }
     }

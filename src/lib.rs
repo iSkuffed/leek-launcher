@@ -10,6 +10,7 @@ pub const ABOUT: &str = "LARP is by CyberLeek and the LarpCity contributors.";
 pub const ID: &str = env!("CARGO_PKG_NAME");
 
 pub mod config;
+pub mod detect;
 pub mod game;
 pub mod net;
 pub mod runtime;

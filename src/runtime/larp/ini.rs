@@ -201,9 +201,16 @@ pub fn set(bytes: &[u8], key: &str, value: &str) -> Result<Vec<u8>> {
 /// change made by the game's menu since it was loaded is kept.
 pub fn write(path: &Path, key: &str, value: &str) -> Result<()> {
     let path = path.canonicalize()?;
-    let new = set(&std::fs::read(&path)?, key, value)?;
+    let old = std::fs::read(&path)?;
+    let new = set(&old, key, value)?;
+    // a value already as asked leaves the file untouched, mtime and all
+    if new == old {
+        return Ok(());
+    }
     let temp = path.with_extension("ini.new");
     std::fs::write(&temp, new)?;
+    // the file keeps its mode
+    std::fs::set_permissions(&temp, path.metadata()?.permissions())?;
     std::fs::rename(&temp, &path)?;
     Ok(())
 }
@@ -396,6 +403,42 @@ mod tests {
         let out = std::fs::read(&path).unwrap();
         assert_eq!(item(&parse(&out).unwrap(), "vignette").value, "on");
         assert_eq!(out.len(), FIXTURE.len() - 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn changing_any_one_key_leaves_every_other_byte_alone() {
+        let doc = parse(FIXTURE).unwrap();
+        for i in &doc.items {
+            let out = set(FIXTURE, &i.key, "changed value").unwrap();
+            let tail = FIXTURE.len() - i.span.end;
+            assert_eq!(out[..i.span.start], FIXTURE[..i.span.start], "{}", i.key);
+            assert_eq!(out[out.len() - tail..], FIXTURE[i.span.end..], "{}", i.key);
+        }
+    }
+
+    #[test]
+    fn default_values_and_unknown_keys_survive_a_change() {
+        let file = b"[a]\nx = default\nmine = 7 ; keep\n; note\ny = default\n";
+        assert_eq!(
+            set(file, "y", "3").unwrap(),
+            b"[a]\nx = default\nmine = 7 ; keep\n; note\ny = 3\n"
+        );
+    }
+
+    #[test]
+    fn writing_the_value_already_there_touches_nothing_on_disk() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("scratch/test-ini-same");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.ini");
+        std::fs::write(&path, FIXTURE).unwrap();
+        let before = path.metadata().unwrap().modified().unwrap();
+        let doc = parse(FIXTURE).unwrap();
+        let first = doc.items.first().unwrap();
+        write(&path, &first.key, &first.value).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), FIXTURE);
+        assert_eq!(path.metadata().unwrap().modified().unwrap(), before);
+        assert!(!dir.join("settings.ini.new").exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

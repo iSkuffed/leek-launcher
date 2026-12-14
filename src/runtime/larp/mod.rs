@@ -6,7 +6,7 @@ pub mod ini;
 pub mod vise;
 
 use crate::{
-    game,
+    detect, game,
     net::{self, Asset},
     runtime::Vars,
 };
@@ -14,6 +14,7 @@ use anyhow::{Context as _, Result, bail};
 use std::{
     path::{Path, PathBuf},
     process::Child,
+    time::SystemTime,
 };
 
 pub const REPO: &str = "larpcity/larp";
@@ -38,6 +39,72 @@ pub fn find_dir(dir: &Path) -> Option<PathBuf> {
         .ok()?
         .filter_map(|e| Some(e.ok()?.path()))
         .find(|p| is_dir(p))
+}
+
+/// The LARP folders under `home`, newest `bin/larp.exe` first.
+pub fn detect(home: &Path) -> Vec<PathBuf> {
+    let mut found: Vec<(SystemTime, PathBuf)> = Vec::new();
+    for (place, depth) in detect::places(home, 1, 2) {
+        detect::walk(&place, depth, &mut |dir| {
+            let hit = is_dir(dir);
+            if hit
+                && let Ok(path) = dir.canonicalize()
+                && let Ok(built) = path
+                    .join("bin/larp.exe")
+                    .metadata()
+                    .and_then(|m| m.modified())
+            {
+                found.push((built, path));
+            }
+            hit
+        });
+    }
+    found.sort_by(|a, b| b.cmp(a));
+    found.dedup_by(|a, b| a.1 == b.1);
+    found.into_iter().map(|(_, path)| path).collect()
+}
+
+/// Paths of the game that LARP's own files name: `LARP_GAME_EXE` in
+/// `linux.env`, then any `launch*.sh` in each of `dirs` or its `linux/`.
+pub fn game_hints(dirs: &[&Path], linux_env: &Vars, home: &Path) -> Vec<PathBuf> {
+    let mut hints: Vec<PathBuf> = Vec::new();
+    let mut add = |text: &str| {
+        let home = home.to_string_lossy();
+        let text = text.replace("${HOME}", &home).replace("$HOME", &home);
+        let text = match text.strip_prefix("~/") {
+            Some(rest) => format!("{home}/{rest}"),
+            None => text,
+        };
+        if text.starts_with('/') {
+            hints.push(text.into());
+        }
+    };
+    if let Some(value) = linux_env.get("LARP_GAME_EXE") {
+        add(value);
+    }
+    for folder in dirs.iter().flat_map(|d| [d.to_path_buf(), d.join("linux")]) {
+        let Ok(entries) = std::fs::read_dir(folder) else {
+            continue;
+        };
+        let mut scripts: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                let name = p.file_name().unwrap_or_default().to_string_lossy();
+                name.starts_with("launch") && name.ends_with(".sh")
+            })
+            .collect();
+        scripts.sort();
+        for script in scripts {
+            let text = std::fs::read_to_string(script).unwrap_or_default();
+            for token in text.split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '=')) {
+                if token.ends_with(game::EXE) {
+                    add(token);
+                }
+            }
+        }
+    }
+    hints
 }
 
 /// Downloads a release and unpacks it into `root/<tag>`, which must not hold a
@@ -133,6 +200,78 @@ fn runs_larp(cmdline: &[u8]) -> bool {
 mod tests {
     use super::*;
     use crate::runtime::pick;
+    use std::time::Duration;
+
+    /// A fake LARP folder built `age` seconds ago.
+    fn fake_larp(dir: &Path, age: u64) {
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        std::fs::create_dir_all(dir.join("linux")).unwrap();
+        std::fs::write(dir.join("linux/run.sh"), "").unwrap();
+        let exe = std::fs::File::create(dir.join("bin/larp.exe")).unwrap();
+        exe.set_modified(SystemTime::now() - Duration::from_secs(age))
+            .unwrap();
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("scratch")
+            .join(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn builds_are_found_nearby_and_the_newest_comes_first() {
+        let home = scratch("test-detect-builds");
+        fake_larp(&home.join("Downloads/old"), 5000);
+        fake_larp(&home.join("Downloads/new"), 10);
+        fake_larp(&home.join("Games/larp-pack/inner"), 100);
+        fake_larp(&home.join("larp-at-home"), 200);
+        // too deep, and not a LARP (no linux/run.sh)
+        fake_larp(&home.join("Downloads/a/b/c/deep"), 1);
+        fake_larp(&home.join("Downloads/half"), 1);
+        std::fs::remove_file(home.join("Downloads/half/linux/run.sh")).unwrap();
+        let names: Vec<_> = detect(&home)
+            .iter()
+            .map(|p| p.strip_prefix(&home).unwrap().to_owned())
+            .collect();
+        let want = [
+            "Downloads/new",
+            "Games/larp-pack/inner",
+            "larp-at-home",
+            "Downloads/old",
+        ];
+        assert_eq!(names, want.map(PathBuf::from));
+        assert!(detect(&home.join("nothing-here")).is_empty());
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn the_game_path_larp_already_knows_is_read_from_its_files() {
+        let home = scratch("test-detect-hints");
+        let build = home.join("Downloads/build");
+        fake_larp(&build, 1);
+        std::fs::write(
+            build.join("linux/launch-x.sh"),
+            "#!/bin/bash\nexec run.sh \\\n  \"$HOME/Games/GTA/game/game_scarlett_master.exe\" \\\n  --x\n",
+        )
+        .unwrap();
+        let file: Vars = [(
+            "LARP_GAME_EXE".to_owned(),
+            "/other/game_scarlett_master.exe".to_owned(),
+        )]
+        .into();
+        assert_eq!(
+            game_hints(&[&build], &file, &home),
+            [
+                PathBuf::from("/other/game_scarlett_master.exe"),
+                home.join("Games/GTA/game/game_scarlett_master.exe")
+            ]
+        );
+        assert!(game_hints(&[], &Vars::new(), &home).is_empty());
+        std::fs::remove_dir_all(&home).unwrap();
+    }
 
     #[test]
     fn finds_larp_among_command_lines() {

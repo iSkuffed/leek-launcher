@@ -53,6 +53,22 @@ impl Runtime {
         }
     }
 
+    /// This runtime's folders under `home`, the most recently built first.
+    pub fn detect(self, home: &Path) -> Vec<PathBuf> {
+        match self {
+            Self::Larp => larp::detect(home),
+            Self::Vodka => Vec::new(),
+        }
+    }
+
+    /// Paths of the game that this runtime's own files name.
+    pub fn game_hints(self, dirs: &[&Path], linux_env: &Vars, home: &Path) -> Vec<PathBuf> {
+        match self {
+            Self::Larp => larp::game_hints(dirs, linux_env, home),
+            Self::Vodka => Vec::new(),
+        }
+    }
+
     /// `dir` or the folder just inside it that holds this runtime.
     pub fn find_dir(self, dir: &Path) -> Option<PathBuf> {
         match self {
