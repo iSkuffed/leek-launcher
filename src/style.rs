@@ -123,11 +123,15 @@ pub fn game_logo(ctx: &egui::Context) -> TextureHandle {
 /// Fills `rect` with the picture, cropping the top and left so that the palms
 /// in its bottom right corner stay.
 pub fn sky(painter: &Painter, rect: Rect, backdrop: &TextureHandle) {
+    painter.image(backdrop.id(), rect, sky_uv(rect, backdrop), Color32::WHITE);
+}
+
+/// The part of the picture `sky` shows, as texture coordinates.
+pub fn sky_uv(rect: Rect, backdrop: &TextureHandle) -> Rect {
     let size = backdrop.size_vec2();
     let scale = (rect.width() / size.x).max(rect.height() / size.y);
     let shown = rect.size() / (size * scale);
-    let uv = Rect::from_min_max(pos2(1.0 - shown.x, 1.0 - shown.y), pos2(1.0, 1.0));
-    painter.image(backdrop.id(), rect, uv, Color32::WHITE);
+    Rect::from_min_max(pos2(1.0 - shown.x, 1.0 - shown.y), pos2(1.0, 1.0))
 }
 
 /// One line of text cut off with `…` at `width`.

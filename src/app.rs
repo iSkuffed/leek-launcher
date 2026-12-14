@@ -2,6 +2,7 @@
 //! work. The pages themselves are in `app/`.
 
 pub mod chrome;
+mod haze;
 mod install;
 mod options;
 mod play;
@@ -126,6 +127,7 @@ pub struct App {
     install: install::Install,
     updates: updates::Updates,
     backdrop: egui::TextureHandle,
+    haze: haze::Haze,
     logo: egui::TextureHandle,
     game_logo: egui::TextureHandle,
     chrome: chrome::Chrome,
@@ -185,6 +187,7 @@ impl App {
             install: install::Install::default(),
             updates: updates::Updates::default(),
             backdrop: style::backdrop(&cc.egui_ctx),
+            haze: haze::Haze::new(cc),
             logo: style::logo(&cc.egui_ctx),
             game_logo: style::game_logo(&cc.egui_ctx),
             chrome: chrome::Chrome::default(),
@@ -651,10 +654,12 @@ impl eframe::App for App {
             .frame(Frame::NONE)
             .show(ctx, |ui| self.sidebar(ui));
         let sky = ctx.available_rect();
-        style::sky(
+        let animating = haze::Haze::animating(ctx, self.game_running());
+        self.haze.paint(
             &ctx.layer_painter(egui::LayerId::background()),
             sky,
             &self.backdrop,
+            animating,
         );
         egui::TopBottomPanel::bottom("hints")
             .show_separator_line(false)
@@ -683,7 +688,10 @@ impl eframe::App for App {
 
         // the download's percentage, the game's exit and a settings.ini changed by the game
         self.update_notice(ctx);
-        let wait = if self.job.is_some() { 100 } else { 1000 };
+        let mut wait = if self.job.is_some() { 100 } else { 1000 };
+        if animating {
+            wait = wait.min(haze::Haze::frame_time().as_millis() as u64);
+        }
         ctx.request_repaint_after(Duration::from_millis(wait));
     }
 }
