@@ -3,9 +3,9 @@
 //! is one GLSL shader (`haze.glsl`) drawn through a paint callback; the blur
 //! is done once, on the CPU, at startup. The palms stay as soft shapes in it.
 //!
-//! It costs the GPU a few percent, and the game is using that GPU, so it
-//! stops (one still frame, no repaints of its own) while the game runs or the
-//! window is hidden or unfocused.
+//! It costs the GPU a few percent, so it stops (one still frame, no repaints
+//! of its own) while the window is hidden or unfocused: playing the game means
+//! the game has focus, so the haze is still then.
 
 use crate::style;
 use eframe::{
@@ -42,7 +42,12 @@ const VIGNETTE: f32 = 0.55;
 /// Repaints per second while it moves.
 const FPS: u64 = 30;
 /// Seconds in the ordinary pace; the periods below are in these.
-const SPEED: f32 = 1.0;
+const SPEED: f32 = 2.4;
+/// How far the haze's shapes ripple and bend, in shares of the height.
+const WARP: f32 = 0.06;
+/// The drifting mist over everything: how bright, and its colour.
+const MIST: f32 = 0.16;
+const MIST_COLOR: [f32; 3] = [0.85, 0.45, 1.0];
 
 struct Blob {
     color: [f32; 3],
@@ -67,7 +72,7 @@ const BLOBS: [Blob; 6] = [
     Blob {
         color: MAGENTA,
         home: [0.20, 0.14],
-        sway: [0.16, 0.10],
+        sway: [0.24, 0.15],
         period: [47.0, 61.0],
         phase: 0.0,
         radius: 0.55,
@@ -76,7 +81,7 @@ const BLOBS: [Blob; 6] = [
     Blob {
         color: BLUE,
         home: [0.35, 0.78],
-        sway: [0.18, 0.12],
+        sway: [0.27, 0.18],
         period: [53.0, 41.0],
         phase: 2.0,
         radius: 0.55,
@@ -85,7 +90,7 @@ const BLOBS: [Blob; 6] = [
     Blob {
         color: VIOLET,
         home: [0.55, 0.45],
-        sway: [0.20, 0.16],
+        sway: [0.30, 0.24],
         period: [67.0, 43.0],
         phase: 4.1,
         radius: 0.60,
@@ -94,7 +99,7 @@ const BLOBS: [Blob; 6] = [
     Blob {
         color: PINK,
         home: [0.88, 0.12],
-        sway: [0.10, 0.12],
+        sway: [0.15, 0.18],
         period: [59.0, 71.0],
         phase: 1.2,
         radius: 0.45,
@@ -103,7 +108,7 @@ const BLOBS: [Blob; 6] = [
     Blob {
         color: PEACH,
         home: [0.80, 0.72],
-        sway: [0.12, 0.08],
+        sway: [0.18, 0.12],
         period: [73.0, 57.0],
         phase: 5.3,
         radius: 0.40,
@@ -112,7 +117,7 @@ const BLOBS: [Blob; 6] = [
     Blob {
         color: BLUE,
         home: [0.85, 0.50],
-        sway: [0.10, 0.18],
+        sway: [0.15, 0.27],
         period: [49.0, 79.0],
         phase: 3.3,
         radius: 0.40,
@@ -187,9 +192,9 @@ impl Haze {
     }
 
     /// Whether to keep moving, and so repaint ~30 times a second.
-    pub fn animating(ctx: &egui::Context, game_running: bool) -> bool {
+    pub fn animating(ctx: &egui::Context) -> bool {
         let (minimized, focused) = ctx.input(|i| (i.viewport().minimized == Some(true), i.focused));
-        !game_running && !minimized && focused
+        !minimized && focused
     }
 
     pub fn frame_time() -> Duration {
@@ -214,6 +219,7 @@ impl Haze {
             aspect: rect.width() / rect.height(),
             blobs: BLOBS.each_ref().map(|b| b.at(self.clock)),
             colors: BLOBS.each_ref().map(|b| b.color),
+            time: self.clock,
             seed: if moving {
                 (self.clock * FPS as f32).floor() % 97.0 * 0.0173
             } else {
@@ -249,6 +255,7 @@ struct Params {
     blobs: [[f32; 4]; 6],
     colors: [[f32; 3]; 6],
     seed: f32,
+    time: f32,
 }
 
 impl Params {
@@ -278,6 +285,10 @@ impl Params {
             gl.uniform_1_f32(at("u_grain").as_ref(), GRAIN);
             gl.uniform_1_f32(at("u_seed").as_ref(), self.seed);
             gl.uniform_1_f32(at("u_vignette").as_ref(), VIGNETTE);
+            gl.uniform_1_f32(at("u_time").as_ref(), self.time);
+            gl.uniform_1_f32(at("u_warp").as_ref(), WARP);
+            gl.uniform_1_f32(at("u_mist").as_ref(), MIST);
+            gl.uniform_3_f32_slice(at("u_mist_color").as_ref(), &MIST_COLOR);
             gl.disable(glow::BLEND);
             gl.bind_vertex_array(Some(vao));
             gl.draw_arrays(glow::TRIANGLES, 0, 3);

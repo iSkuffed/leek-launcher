@@ -64,7 +64,31 @@ impl Chrome {
 pub fn drag_handle(ui: &Ui, rect: Rect, id: &str) {
     let response = ui.interact(rect, ui.id().with(id), Sense::drag());
     if response.drag_started_by(egui::PointerButton::Primary) {
-        ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
+        hand_to_compositor(ui.ctx(), ViewportCommand::StartDrag);
+    }
+}
+
+const RELEASE: &str = "release-after-compositor-grab";
+
+/// Starts a window-manager move or resize. The compositor then owns the
+/// pointer and eats the button's release, so egui would think the button is
+/// still held and the next click would only end that "drag" (the old
+/// needs-a-double-click bug). Skratch had the same bug; this is its fix.
+fn hand_to_compositor(ctx: &egui::Context, command: ViewportCommand) {
+    ctx.send_viewport_cmd(command);
+    ctx.data_mut(|d| d.insert_temp(Id::new(RELEASE), true));
+    ctx.request_repaint();
+}
+
+/// Call from `App::raw_input_hook`: delivers the release the compositor ate.
+pub fn release_after_grab(ctx: &egui::Context, raw: &mut egui::RawInput) {
+    if ctx.data_mut(|d| d.remove_temp::<bool>(Id::new(RELEASE))) == Some(true) {
+        raw.events.push(egui::Event::PointerButton {
+            pos: ctx.input(|i| i.pointer.latest_pos()).unwrap_or(egui::Pos2::ZERO),
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: Default::default(),
+        });
     }
 }
 
@@ -102,37 +126,43 @@ fn buttons(ctx: &egui::Context, screen: Rect) {
         });
 }
 
-/// Invisible strips around the window that resize it, as the OS would.
+/// Resizes from the window's outer pixels, as the OS frame would. It goes by
+/// the pointer's position rather than by widgets, so no button or panel on
+/// top can hide an edge, and the cursor shows wherever a press would resize.
 fn edges(ctx: &egui::Context, screen: Rect) {
     use ResizeDirection::*;
-    let (l, r, t, b) = (screen.left(), screen.right(), screen.top(), screen.bottom());
-    let at = |x, y, w, h| Rect::from_min_size(pos2(x, y), vec2(w, h));
+    let Some(pos) = ctx.input(|i| i.pointer.hover_pos()) else {
+        return;
+    };
     let corner = EDGE * 2.0;
-    // corners last, so they win where they overlap the sides
-    let strips: [(ResizeDirection, Rect, CursorIcon); 8] = [
-        (North, at(l, t, r - l, EDGE), CursorIcon::ResizeNorth),
-        (South, at(l, b - EDGE, r - l, EDGE), CursorIcon::ResizeSouth),
-        (West, at(l, t, EDGE, b - t), CursorIcon::ResizeWest),
-        (East, at(r - EDGE, t, EDGE, b - t), CursorIcon::ResizeEast),
-        (NorthWest, at(l, t, corner, corner), CursorIcon::ResizeNorthWest),
-        (NorthEast, at(r - corner, t, corner, corner), CursorIcon::ResizeNorthEast),
-        (SouthWest, at(l, b - corner, corner, corner), CursorIcon::ResizeSouthWest),
-        (SouthEast, at(r - corner, b - corner, corner, corner), CursorIcon::ResizeSouthEast),
-    ];
-    for (n, (direction, rect, cursor)) in strips.into_iter().enumerate() {
-        Area::new(Id::new(("window-edge", n)))
-            .order(Order::Foreground)
-            .fixed_pos(rect.min)
-            .sense(Sense::hover())
-            .show(ctx, |ui| {
-                let response = ui.allocate_rect(rect, Sense::drag());
-                if response.hovered() || response.dragged() {
-                    ctx.set_cursor_icon(cursor);
-                }
-                if response.drag_started_by(egui::PointerButton::Primary) {
-                    ctx.send_viewport_cmd(ViewportCommand::BeginResize(direction));
-                }
-            });
+    let near = |d: f32, m: f32| d < m;
+    let (dl, dr) = (pos.x - screen.left(), screen.right() - pos.x);
+    let (dt, db) = (pos.y - screen.top(), screen.bottom() - pos.y);
+    // a corner is a little larger than an edge, so it is easy to hit
+    let (w, e, n, s) = (near(dl, EDGE), near(dr, EDGE), near(dt, EDGE), near(db, EDGE));
+    let (cw, ce, cn, cs) = (near(dl, corner), near(dr, corner), near(dt, corner), near(db, corner));
+    let (direction, cursor) = if (w || n) && cw && cn {
+        (NorthWest, CursorIcon::ResizeNorthWest)
+    } else if (e || n) && ce && cn {
+        (NorthEast, CursorIcon::ResizeNorthEast)
+    } else if (w || s) && cw && cs {
+        (SouthWest, CursorIcon::ResizeSouthWest)
+    } else if (e || s) && ce && cs {
+        (SouthEast, CursorIcon::ResizeSouthEast)
+    } else if w {
+        (West, CursorIcon::ResizeWest)
+    } else if e {
+        (East, CursorIcon::ResizeEast)
+    } else if n {
+        (North, CursorIcon::ResizeNorth)
+    } else if s {
+        (South, CursorIcon::ResizeSouth)
+    } else {
+        return;
+    };
+    ctx.set_cursor_icon(cursor);
+    if ctx.input(|i| i.pointer.primary_pressed()) {
+        hand_to_compositor(ctx, ViewportCommand::BeginResize(direction));
     }
 }
 
