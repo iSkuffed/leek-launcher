@@ -92,7 +92,13 @@ pub fn chip(ui: &mut Ui, chip: Chip) -> Response {
     let response = response.on_hover_cursor(CursorIcon::PointingHand);
     let painter = ui.painter();
     let letter = |painter: &Painter, t: &str| {
-        painter.text(rect.center(), Align2::CENTER_CENTER, t, style::body(12.0), INK);
+        painter.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            t,
+            style::body(12.0),
+            INK,
+        );
     };
     match chip {
         Chip::A | Chip::B | Chip::X | Chip::Y => {
@@ -116,7 +122,9 @@ pub fn chip(ui: &mut Ui, chip: Chip) -> Response {
             painter.rect_filled(rect, CornerRadius::same(radius), fill);
             letter(painter, t);
         }
-        Chip::DpadVertical | Chip::DpadHorizontal => dpad(painter, rect, chip == Chip::DpadVertical),
+        Chip::DpadVertical | Chip::DpadHorizontal => {
+            dpad(painter, rect, chip == Chip::DpadVertical)
+        }
         Chip::Key(_) => {}
     }
     response
@@ -130,7 +138,11 @@ fn dpad(painter: &Painter, rect: Rect, vertical: bool) {
     // each arm: its direction, and whether it is a vertical one
     for (dx, dy) in [(0.0, -1.0), (0.0, 1.0), (-1.0, 0.0), (1.0, 0.0)] {
         let up_down = dx == 0.0;
-        let size = if up_down { vec2(5.0, 6.0) } else { vec2(6.0, 5.0) };
+        let size = if up_down {
+            vec2(5.0, 6.0)
+        } else {
+            vec2(6.0, 5.0)
+        };
         let arm = Rect::from_center_size(c + vec2(dx, dy) * 4.0, size);
         painter.rect_filled(arm, 1.0, lit(up_down == vertical));
     }

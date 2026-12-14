@@ -133,44 +133,26 @@ pub const LAUNCH_OPTIONS: &[LaunchOption] = &[
     },
     LaunchOption {
         env: "VKD3D_DEBUG",
-        label: "VKD3D log level",
+        label: "VKD3D Log Level",
         about: "Sets how much detail vkd3d-proton, the DirectX 12 translation layer, writes to its log. None writes nothing extra; each step up adds more detail, from errors only up to trace, which can slow the game. Leave it on none for normal play, and raise it only when gathering information for a bug report or troubleshooting.",
         values: &["none", "err", "fixme", "warn", "info", "trace"],
     },
     LaunchOption {
-        env: "DXVK_ASYNC",
-        label: "DXVK async shaders",
-        about: "Yes has shaders built on background threads, so the game is less likely to hitch as new ones are made. DXVK is a translation layer for older DirectX games, and vkd3d-proton, the layer this game uses, ignores this setting. Leave it alone; it changes nothing for GTA VI.",
-        values: ZERO_ONE,
-    },
-    LaunchOption {
-        env: "PROTON_ENABLE_NVAPI",
-        label: "Proton NVAPI",
-        about: "NVAPI is NVIDIA's driver interface, which Windows games use for NVIDIA features such as DLSS and Reflex. Only matters with an NVIDIA card. LARP already turns it on for NVIDIA cards, so leave it alone.",
-        values: ZERO_ONE,
-    },
-    LaunchOption {
         env: "PROTON_HIDE_NVIDIA_GPU",
-        label: "Proton hides NVIDIA GPU",
+        label: "Hide NVIDIA GPU",
         about: "Yes makes the game see an AMD card instead of the NVIDIA one in your PC, which also turns off NVIDIA-only features such as DLSS and Reflex. It is a troubleshooting trick for games that misbehave on NVIDIA cards. Leave it at No.",
         values: ZERO_ONE,
     },
     LaunchOption {
         env: "PROTON_NO_ESYNC",
-        label: "Proton without esync",
-        about: "Esync and fsync are two faster ways for the game's threads, its parallel pieces of work, to wait on each other, and esync is the older of the two. This row is phrased as 'without', so Yes turns esync off, which usually costs performance. Leave it at No for normal play, and set Yes only as a troubleshooting step.",
+        label: "Esync",
+        about: "Esync and fsync are faster ways for the game's threads to wait on each other. Esync is the older of the two. Turn it off only when a troubleshooting step asks you to.",
         values: ZERO_ONE,
     },
     LaunchOption {
         env: "PROTON_NO_FSYNC",
-        label: "Proton without fsync",
-        about: "Esync and fsync are two faster ways for the game's threads, its parallel pieces of work, to wait on each other. fsync is the newer one and needs support in the Linux kernel, which modern kernels such as Fedora's have. This row is phrased as 'without', so Yes turns fsync off, which usually costs performance; only set it as a troubleshooting step.",
-        values: ZERO_ONE,
-    },
-    LaunchOption {
-        env: "WINE_LARGE_ADDRESS_AWARE",
-        label: "Wine large address aware",
-        about: "Wine is the layer that runs Windows programs on Linux, and Proton is built on it. Yes lets older 32-bit Windows programs use more than 2 GB of memory. GTA VI is a 64-bit game, so this changes nothing for it.",
+        label: "Fsync",
+        about: "Esync and fsync are faster ways for the game's threads to wait on each other. Fsync is newer and needs Linux kernel support. Turn it off only when a troubleshooting step asks you to.",
         values: ZERO_ONE,
     },
     LaunchOption {
@@ -181,14 +163,8 @@ pub const LAUNCH_OPTIONS: &[LaunchOption] = &[
     },
     LaunchOption {
         env: "__GL_SHADER_DISK_CACHE_SKIP_CLEANUP",
-        label: "NVIDIA cache cleanup off",
-        about: "Only matters with an NVIDIA card. The NVIDIA driver normally trims its shader cache when it grows large, which would throw away shaders this game takes a long time to build. Yes stops that trimming, at the cost of more disk space. LARP turns it on for NVIDIA cards, so leave it at Yes.",
-        values: ZERO_ONE,
-    },
-    LaunchOption {
-        env: "__GL_THREADED_OPTIMIZATION",
-        label: "NVIDIA threaded optimization",
-        about: "An NVIDIA driver option for OpenGL games: it moves some of the driver's work onto a second processor thread. GTA VI draws through Vulkan, not OpenGL, so this changes nothing for it.",
+        label: "NVIDIA Cache Cleanup",
+        about: "Only matters with an NVIDIA card. Yes lets the driver trim its shader cache when it grows large. No keeps the cache from being trimmed, at the cost of more disk space. LARP turns cleanup off for NVIDIA cards; turn cleanup on only when troubleshooting.",
         values: ZERO_ONE,
     },
 ];
@@ -210,7 +186,10 @@ pub fn parse_env_file(text: &str) -> Vars {
                 Some(quote @ ('"' | '\'')) => value[1..].split(quote).next().unwrap_or(""),
                 _ => value.split(" #").next().unwrap_or("").trim_end(),
             };
-            Some((name.to_owned(), value.replace("${HOME}", &home).replace("$HOME", &home)))
+            Some((
+                name.to_owned(),
+                value.replace("${HOME}", &home).replace("$HOME", &home),
+            ))
         })
         .collect()
 }
@@ -295,10 +274,21 @@ fn run_script_default(var: &str, data_home: &Path, nvidia: bool) -> Option<&'sta
     let dlss = nvidia && has("dlss/nvngx_dlss.dll");
     match var {
         "LARP_FRAME_RATE" => Some("60"),
+        "LARP_DISPLAY_MODE" => Some("windowed"),
+        "LARP_DLSS_PRESET" => Some("M"),
+        "LARP_TEXTURE_DETAIL" => Some("0"),
+        "LARP_PIPELINE_BLOBS" => Some("1"),
+        "LARP_PIPELINE_HOLD_PRIORITY" => Some("below"),
+        "LARP_LINUX_INHIBIT_IDLE" => Some("1"),
+        "__GL_SHADER_DISK_CACHE" if nvidia => Some("1"),
+        "__GL_SHADER_DISK_CACHE_SKIP_CLEANUP" if nvidia => Some("1"),
         "LARP_UPSCALER" if dlss => Some("dlss"),
         "LARP_UPSCALER_SCALE" if dlss => Some("balanced"),
         "LARP_REFLEX" if dlss => Some("boost"),
         "LARP_FRAME_GENERATION" if dlss && has("dlss/nvngx_dlssg.dll") => Some("2x"),
+        "LARP_UPSCALER_SCALE" => Some("performance"),
+        "LARP_REFLEX" => Some("on"),
+        "LARP_FRAME_GENERATION" => Some("off"),
         _ => None,
     }
 }
@@ -494,7 +484,10 @@ mod tests {
                 ("LARP_UPSCALER_SCALE", "ultra quality")
             ]
         );
-        assert_eq!(launch_env(&none, &none, &none, false, Some("dxgi=n,b")), Added::default());
+        assert_eq!(
+            launch_env(&none, &none, &none, false, Some("dxgi=n,b")),
+            Added::default()
+        );
     }
 
     #[test]
@@ -502,7 +495,16 @@ mod tests {
         for ok in ["MANGOHUD", "_x", "a1"] {
             assert_eq!(check_custom(ok, "v"), Ok(()), "{ok}");
         }
-        for bad in ["", "1A", "A-B", "A B", "A=B", "ÄB", "LARP_REFLEX", "VKD3D_CONFIG"] {
+        for bad in [
+            "",
+            "1A",
+            "A-B",
+            "A B",
+            "A=B",
+            "ÄB",
+            "LARP_REFLEX",
+            "VKD3D_CONFIG",
+        ] {
             assert!(check_custom(bad, "v").is_err(), "{bad}");
         }
         assert!(check_custom("A", "x\0y").is_err());
@@ -556,7 +558,7 @@ mod tests {
     }
 
     #[test]
-    fn linux_env_variables_are_all_rows_with_their_source() {
+    fn linux_env_variables_without_builtin_rows_are_found() {
         let file = vars(&[
             ("LARP_TEXTURE_DETAIL", "0"),
             ("PROTON_ENABLE_NVAPI", "1"),
@@ -564,7 +566,7 @@ mod tests {
         ]);
         let dir = Path::new("/nonexistent");
         let launch = vars(&[("LARP_TEXTURE_DETAIL", "2")]);
-        assert_eq!(extra_names(&file), ["MY_OWN"]);
+        assert_eq!(extra_names(&file), ["MY_OWN", "PROTON_ENABLE_NVAPI"]);
         assert_eq!(
             effective("PROTON_ENABLE_NVAPI", &Vars::new(), &file, dir),
             Some(("1".into(), Source::LinuxEnv))
@@ -596,14 +598,21 @@ mod tests {
             ("LARP_REFLEX", "boost"),
             ("MY_OWN", "1"),
         ]);
-        let launch = vars(&[("PROTON_ENABLE_NVAPI", "0"), ("VKD3D_CONFIG", "x"), ("LARP_REFLEX", "on")]);
+        let launch = vars(&[
+            ("PROTON_ENABLE_NVAPI", "0"),
+            ("VKD3D_CONFIG", "x"),
+            ("LARP_REFLEX", "on"),
+        ]);
         let added = launch_env(&launch, &vars(&[("MY_OWN", "0")]), &file, false, None);
         assert_eq!(
             pairs(&added.env),
             [("LARP_REFLEX", "on"), ("VKD3D_CONFIG", "x")]
         );
-        assert_eq!(added.overlay, vars(&[("PROTON_ENABLE_NVAPI", "0"), ("MY_OWN", "0")]));
+        assert_eq!(added.overlay, vars(&[("MY_OWN", "0")]));
         let text = overlay_text("A=1", &vars(&[("PROTON_ENABLE_NVAPI", "it's 0")]));
-        assert_eq!(text, "A=1\n# set in the launcher\nPROTON_ENABLE_NVAPI='it'\\''s 0'\n");
+        assert_eq!(
+            text,
+            "A=1\n# set in the launcher\nPROTON_ENABLE_NVAPI='it'\\''s 0'\n"
+        );
     }
 }

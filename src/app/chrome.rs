@@ -5,8 +5,8 @@
 
 use crate::style;
 use eframe::egui::{
-    self, Area, CursorIcon, Id, IconData, Order, Rect, Sense, Stroke, Ui, ViewportCommand,
-    pos2, vec2, viewport::ResizeDirection,
+    self, Area, CursorIcon, IconData, Id, Order, Rect, Sense, Stroke, Ui, ViewportCommand, pos2,
+    vec2, viewport::ResizeDirection,
 };
 
 /// The largest the window may be, as a share of the monitor.
@@ -71,7 +71,11 @@ fn zoom_to_fit(ctx: &egui::Context) {
     // the window in unzoomed points; the rect and its pixels_per_point come
     // from the same frame's input, so a zoom change can't feed back into it
     let (size, ppp, native) = ctx.input(|i| {
-        (i.content_rect().size(), i.pixels_per_point(), i.viewport().native_pixels_per_point)
+        (
+            i.content_rect().size(),
+            i.pixels_per_point(),
+            i.viewport().native_pixels_per_point,
+        )
     });
     let Some(native) = native else {
         return;
@@ -107,7 +111,9 @@ fn hand_to_compositor(ctx: &egui::Context, command: ViewportCommand) {
 pub fn release_after_grab(ctx: &egui::Context, raw: &mut egui::RawInput) {
     if ctx.data_mut(|d| d.remove_temp::<bool>(Id::new(RELEASE))) == Some(true) {
         raw.events.push(egui::Event::PointerButton {
-            pos: ctx.input(|i| i.pointer.latest_pos()).unwrap_or(egui::Pos2::ZERO),
+            pos: ctx
+                .input(|i| i.pointer.latest_pos())
+                .unwrap_or(egui::Pos2::ZERO),
             button: egui::PointerButton::Primary,
             pressed: false,
             modifiers: Default::default(),
@@ -162,8 +168,18 @@ fn edges(ctx: &egui::Context, screen: Rect) {
     let (dl, dr) = (pos.x - screen.left(), screen.right() - pos.x);
     let (dt, db) = (pos.y - screen.top(), screen.bottom() - pos.y);
     // a corner is a little larger than an edge, so it is easy to hit
-    let (w, e, n, s) = (near(dl, EDGE), near(dr, EDGE), near(dt, EDGE), near(db, EDGE));
-    let (cw, ce, cn, cs) = (near(dl, corner), near(dr, corner), near(dt, corner), near(db, corner));
+    let (w, e, n, s) = (
+        near(dl, EDGE),
+        near(dr, EDGE),
+        near(dt, EDGE),
+        near(db, EDGE),
+    );
+    let (cw, ce, cn, cs) = (
+        near(dl, corner),
+        near(dr, corner),
+        near(dt, corner),
+        near(db, corner),
+    );
     let (direction, cursor) = if (w || n) && cw && cn {
         (NorthWest, CursorIcon::ResizeNorthWest)
     } else if (e || n) && ce && cn {

@@ -198,7 +198,7 @@ impl App {
                     .entry()
                     .dir
                     .as_deref()
-                    .map_or("not set".to_owned(), short),
+                    .map_or("Not Set".to_owned(), short),
                 "CHOOSE",
             ),
             "Already have LARP? Choose the folder that holds bin/larp.exe and linux/run.sh. Otherwise download it below.",
@@ -218,7 +218,7 @@ impl App {
                 self.config
                     .game_exe
                     .as_deref()
-                    .map_or("not set".to_owned(), short),
+                    .map_or("Not Set".to_owned(), short),
                 "CHOOSE",
             ),
             "Your own copy of the game: choose game_scarlett_master.exe. The launcher downloads no game files and changes none.",
@@ -271,9 +271,9 @@ impl App {
             "First-time setup",
             button(
                 if prefix_ready {
-                    "done once".to_owned()
+                    "Done Once".to_owned()
                 } else {
-                    "needed".to_owned()
+                    "Needed".to_owned()
                 },
                 "RUN",
             ),
@@ -291,7 +291,7 @@ impl App {
                     Some(vise::State::Installed { version, .. }) => {
                         version.map_or("installed".to_owned(), |v| format!("v{v} installed"))
                     }
-                    _ => "not installed".to_owned(),
+                    _ => "Not Installed".to_owned(),
                 },
                 &action,
             ),
@@ -312,7 +312,7 @@ impl App {
             rows.push(row(
                 Row::ViseSwitch,
                 "VISE",
-                Control::Pick(if enabled { "on" } else { "off" }.to_owned()),
+                Control::Pick(if enabled { "Yes" } else { "No" }.to_owned()),
                 "Switches VISE off without removing anything, by renaming its xinput1_4.dll.",
             ));
         }
@@ -321,7 +321,7 @@ impl App {
                 let mut row = row(
                     Row::Script(n),
                     &format!("Script: {}", script.name),
-                    Control::Pick(if script.enabled { "on" } else { "off" }.to_owned()),
+                    Control::Pick(if script.enabled { "Yes" } else { "No" }.to_owned()),
                     if script.about.is_empty() { "A VISE Luau script." } else { &script.about },
                 );
                 row.footnote = format!(
@@ -342,8 +342,8 @@ impl App {
             rows.push(check);
             rows.push(row(
                 Row::UpdateOnStart,
-                "Check on start",
-                Control::Pick(if self.config.update_check_off { "off" } else { "on" }.to_owned()),
+                "Check On Start",
+                Control::Pick(if self.config.update_check_off { "No" } else { "Yes" }.to_owned()),
                 "Each start, GitHub is asked whether a newer launcher is out; if one is, a small notice offers it.",
             ));
         }

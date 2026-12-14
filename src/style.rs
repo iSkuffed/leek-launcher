@@ -22,8 +22,10 @@ pub const ROW_HEIGHT: f32 = 40.0;
 
 /// Names written as acronyms (or in their own case) on screen. Only what is
 /// shown changes; LARP's files and `config.toml` keep the spelling LARP reads.
-const ACRONYMS: [(&str, &str); 13] = [
+const ACRONYMS: [(&str, &str); 25] = [
     ("dlss", "DLSS"),
+    ("nvidia", "NVIDIA"),
+    ("amd", "AMD"),
     ("dlaa", "DLAA"),
     ("fsr", "FSR"),
     ("xess", "XeSS"),
@@ -36,6 +38,16 @@ const ACRONYMS: [(&str, &str); 13] = [
     ("fps", "FPS"),
     ("gpu", "GPU"),
     ("vram", "VRAM"),
+    ("larp", "LARP"),
+    ("cpu", "CPU"),
+    ("nvapi", "NVAPI"),
+    ("dxvk", "DXVK"),
+    ("vkd3d", "VKD3D"),
+    ("api", "API"),
+    ("hd", "HD"),
+    ("ev", "EV"),
+    ("vsync", "VSync"),
+    ("gamemode", "GameMode"),
 ];
 
 /// `text` for the screen: acronyms in capitals, and a capital first letter.
@@ -46,7 +58,10 @@ pub fn shown(text: &str) -> String {
             .find(|c: char| !c.is_alphanumeric())
             .unwrap_or(chunk.len());
         let (word, rest) = chunk.split_at(end);
-        match ACRONYMS.iter().find(|(lower, _)| lower.eq_ignore_ascii_case(word)) {
+        match ACRONYMS
+            .iter()
+            .find(|(lower, _)| lower.eq_ignore_ascii_case(word))
+        {
             Some((_, caps)) => out.push_str(caps),
             None => out.push_str(word),
         }
@@ -56,6 +71,37 @@ pub fn shown(text: &str) -> String {
     chars
         .next()
         .map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
+}
+
+/// Title Case for short labels and headings, preserving known acronyms.
+pub fn title_case(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut next_word = true;
+    for chunk in text.split_inclusive(|c: char| !c.is_alphanumeric()) {
+        let end = chunk
+            .find(|c: char| !c.is_alphanumeric())
+            .unwrap_or(chunk.len());
+        let (word, rest) = chunk.split_at(end);
+        if !word.is_empty() {
+            if let Some((_, caps)) = ACRONYMS
+                .iter()
+                .find(|(lower, _)| lower.eq_ignore_ascii_case(word))
+            {
+                out.push_str(caps);
+            } else if next_word {
+                let mut chars = word.chars();
+                if let Some(first) = chars.next() {
+                    out.extend(first.to_uppercase());
+                    out.push_str(&chars.as_str().to_lowercase());
+                }
+            } else {
+                out.push_str(word);
+            }
+        }
+        out.push_str(rest);
+        next_word = !rest.is_empty() && rest.chars().last().is_some_and(|c| !c.is_alphanumeric());
+    }
+    out
 }
 
 pub fn head(size: f32) -> FontId {
@@ -196,8 +242,8 @@ pub enum Control {
     Slider {
         index: Option<usize>,
         len: usize,
-        /// Only a real off/none/zero value has no fill.
-        empty: bool,
+        /// Index of zero for a negative-to-positive slider.
+        zero: Option<usize>,
         text: String,
     },
     /// `‹ value ›`
@@ -231,6 +277,26 @@ pub fn fill_part(index: usize, len: usize) -> f32 {
     index as f32 / (len as f32 - 1.0).max(1.0)
 }
 
+/// The endpoints of the colored fill. Centered sliders grow from zero;
+/// ordinary sliders grow from the left edge.
+pub fn fill_range(index: usize, len: usize, zero: Option<usize>) -> (f32, f32) {
+    let at = fill_part(index, len);
+    zero.map_or_else(
+        || {
+            let at = if index == 0 {
+                if len <= 1 { 1.0 } else { fill_part(1, len) }
+            } else {
+                at
+            };
+            (0.0, at)
+        },
+        |zero| {
+            let center = fill_part(zero, len);
+            (at.min(center), at.max(center))
+        },
+    )
+}
+
 /// A menu row. `flag` marks a row that has something to say on the right panel.
 pub fn row(
     ui: &mut Ui,
@@ -240,6 +306,7 @@ pub fn row(
     flag: bool,
     can_reset: bool,
 ) -> (Response, Option<Event>) {
+    let label = title_case(label);
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::click_and_drag());
     let response = response.on_hover_cursor(CursorIcon::PointingHand);
@@ -261,13 +328,16 @@ pub fn row(
         painter,
         pos2(rect.left() + 14.0, middle),
         Align2::LEFT_CENTER,
-        label,
+        &label,
         body(16.0),
         ink,
         label_width,
     );
     if flag {
-        painter.circle_filled(pos2(drawn.right() + 9.0, middle), 3.5, PINK);
+        let dot = Rect::from_center_size(pos2(drawn.right() + 9.0, middle), vec2(14.0, 14.0));
+        painter.circle_filled(dot.center(), 3.5, PINK);
+        ui.interact(dot, ui.id().with((&label, "row-flag")), Sense::hover())
+            .on_hover_text("This row has a warning or key conflict. Read its notes on the right.");
     }
 
     let area = Rect::from_min_max(
@@ -281,7 +351,7 @@ pub fn row(
         Control::Slider {
             index,
             len,
-            empty,
+            zero,
             text,
         } => {
             let track = Rect::from_min_max(
@@ -297,11 +367,23 @@ pub fn row(
                     Color32::from_white_alpha(40)
                 },
             );
-            if !empty && let Some(index) = index {
-                let part = fill_part(*index, *len);
-                let mut fill = track;
-                fill.set_width((track.width() * part).max(8.0));
-                painter.rect_filled(fill, 4.0, PINK);
+            if let Some(zero) = zero {
+                let x = track.left() + track.width() * fill_part(*zero, *len);
+                painter.vline(
+                    x,
+                    track.top() - 2.0..=track.bottom() + 2.0,
+                    Stroke::new(1.0_f32, TEXT),
+                );
+            }
+            if let Some(index) = index {
+                let (from, to) = fill_range(*index, *len, *zero);
+                if from != to {
+                    let fill = Rect::from_min_max(
+                        pos2(track.left() + track.width() * from, track.top()),
+                        pos2(track.left() + track.width() * to, track.bottom()),
+                    );
+                    painter.rect_filled(fill, 4.0, PINK);
+                }
             }
             line(
                 painter,
@@ -379,8 +461,8 @@ pub fn row(
             let room = pill.left() - area.left() - 12.0;
             line(
                 painter,
-                pos2(pill.left() - 12.0, middle),
-                Align2::RIGHT_CENTER,
+                pos2(area.left() + room / 2.0, middle),
+                Align2::CENTER_CENTER,
                 value,
                 body(13.0),
                 soft,
@@ -403,11 +485,17 @@ pub fn row(
             );
             text
         }
-        Control::Keys { keys, shared, listening, add } => {
+        Control::Keys {
+            keys,
+            shared,
+            listening,
+            add,
+        } => {
             // room for the "+", so the caps line up whether it shows or not
             let mut right = area.right() - 28.0;
             if *add && (selected || response.hovered()) {
-                let plus = Rect::from_center_size(pos2(area.right() - 11.0, middle), vec2(22.0, 22.0));
+                let plus =
+                    Rect::from_center_size(pos2(area.right() - 11.0, middle), vec2(22.0, 22.0));
                 let (fill, on) = cap_colors(selected);
                 painter.rect_filled(plus, 4.0, fill);
                 painter.text(plus.center(), Align2::CENTER_CENTER, "+", body(16.0), on);
@@ -423,23 +511,49 @@ pub fn row(
                 painter.galley(cap.center() - galley.size() / 2.0, galley, INK);
                 right = cap.left() - 6.0;
             } else if keys.is_empty() {
-                line(painter, pos2(right, middle), Align2::RIGHT_CENTER, "None", body(13.0), soft, 60.0);
+                line(
+                    painter,
+                    pos2(right, middle),
+                    Align2::RIGHT_CENTER,
+                    "None",
+                    body(13.0),
+                    soft,
+                    60.0,
+                );
             }
             for &vk in keys.iter().rev() {
                 if right - area.left() < 30.0 {
                     break;
                 }
-                let colors = if shared.contains(&vk) { (PINK, INK) } else { cap_colors(selected) };
+                let colors = if shared.contains(&vk) {
+                    (PINK, INK)
+                } else {
+                    cap_colors(selected)
+                };
                 right = binding_cap(painter, pos2(right, middle), vk, colors) - 6.0;
             }
             if !shared.is_empty() {
                 let color = if selected { INK } else { PINK };
-                line(painter, pos2(right - 2.0, middle), Align2::RIGHT_CENTER, "shared", body(12.0), color, 50.0);
+                let marker = line(
+                    painter,
+                    pos2(right - 2.0, middle),
+                    Align2::RIGHT_CENTER,
+                    "shared",
+                    body(12.0),
+                    color,
+                    50.0,
+                );
+                ui.interact(marker, ui.id().with((&label, "shared-key")), Sense::hover())
+                    .on_hover_text("Pink key caps and this label mark a key that is also assigned to another action.");
             }
             if response.clicked() && event.is_none() {
                 event = Some(Event::Activate);
             }
-            names = keys.iter().map(|&vk| key_label(vk)).collect::<Vec<_>>().join(", ");
+            names = keys
+                .iter()
+                .map(|&vk| key_label(vk))
+                .collect::<Vec<_>>()
+                .join(", ");
             &names
         }
     };
@@ -484,26 +598,51 @@ fn binding_cap(painter: &Painter, at: Pos2, vk: u8, (fill, on): (Color32, Color3
         match vk {
             0x01 | 0x02 => {
                 let (from, to, radius) = if vk == 0x01 {
-                    (mouse.left(), body_at.x, CornerRadius { nw: 6, ..CornerRadius::ZERO })
+                    (
+                        mouse.left(),
+                        body_at.x,
+                        CornerRadius {
+                            nw: 6,
+                            ..CornerRadius::ZERO
+                        },
+                    )
                 } else {
-                    (body_at.x, mouse.right(), CornerRadius { ne: 6, ..CornerRadius::ZERO })
+                    (
+                        body_at.x,
+                        mouse.right(),
+                        CornerRadius {
+                            ne: 6,
+                            ..CornerRadius::ZERO
+                        },
+                    )
                 };
                 let button = Rect::from_min_max(pos2(from, mouse.top()), pos2(to, middle));
                 painter.rect_filled(button, radius, on);
             }
             0x04 => {
-                let wheel = Rect::from_center_size(pos2(body_at.x, mouse.top() + 4.0), vec2(4.0, 6.0));
+                let wheel =
+                    Rect::from_center_size(pos2(body_at.x, mouse.top() + 4.0), vec2(4.0, 6.0));
                 painter.rect_filled(wheel, 2.0, on);
             }
             _ => {
                 // forward sits above back
-                let y = if vk == 0x06 { middle - 1.0 } else { middle + 4.0 };
+                let y = if vk == 0x06 {
+                    middle - 1.0
+                } else {
+                    middle + 4.0
+                };
                 let button = Rect::from_center_size(pos2(mouse.left() - 1.5, y), vec2(3.0, 4.5));
                 painter.rect_filled(button, 1.0, on);
             }
         }
         if let Some(number) = side {
-            painter.text(pos2(cap.right() - 9.0, cap.center().y), Align2::CENTER_CENTER, number, body(12.0), on);
+            painter.text(
+                pos2(cap.right() - 9.0, cap.center().y),
+                Align2::CENTER_CENTER,
+                number,
+                body(12.0),
+                on,
+            );
         }
         return cap.left();
     }
@@ -562,7 +701,7 @@ pub fn key(ui: &mut Ui, text: &str) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use super::{fill_part, shown};
+    use super::{fill_part, fill_range, shown, title_case};
 
     #[test]
     fn positions_are_monotonic_and_off_is_separate() {
@@ -578,10 +717,31 @@ mod tests {
     }
 
     #[test]
+    fn centered_slider_fill_grows_from_zero_in_each_direction() {
+        let zero = 2;
+        assert_eq!(fill_range(0, 5, Some(zero)), (0.0, 0.5));
+        assert_eq!(fill_range(1, 5, Some(zero)), (0.25, 0.5));
+        assert_eq!(fill_range(2, 5, Some(zero)), (0.5, 0.5));
+        assert_eq!(fill_range(3, 5, Some(zero)), (0.5, 0.75));
+        assert_eq!(fill_range(4, 5, Some(zero)), (0.5, 1.0));
+        assert_eq!(fill_range(3, 5, None), (0.0, 0.75));
+        assert_eq!(fill_range(0, 5, None), (0.0, 0.25));
+    }
+
+    #[test]
+    fn labels_use_title_case_without_changing_acronyms() {
+        assert_eq!(title_case("invert look up / down"), "Invert Look Up / Down");
+        assert_eq!(title_case("DLSS preset"), "DLSS Preset");
+    }
+
+    #[test]
     fn acronyms_are_capitals_and_the_rest_is_left_alone() {
         assert_eq!(shown("dlss"), "DLSS");
         assert_eq!(shown("performance"), "Performance");
-        assert_eq!(shown("fsr, xess and vise (v0.5.2)"), "FSR, XeSS and VISE (v0.5.2)");
+        assert_eq!(
+            shown("fsr, xess and vise (v0.5.2)"),
+            "FSR, XeSS and VISE (v0.5.2)"
+        );
         assert_eq!(shown("auto (dittosr)"), "Auto (DittoSR)");
         // words that merely contain one, and paths, stay as they are
         assert_eq!(shown("fsrx fg_on"), "Fsrx FG_on");

@@ -37,9 +37,8 @@ fn slider_number(value: &str) -> f64 {
     }
 }
 
-fn empty_slider_value(value: &str) -> bool {
-    matches!(value.to_ascii_lowercase().as_str(), "off" | "none")
-        || value.parse::<f64>().is_ok_and(|n| n == 0.0)
+fn positive_toggle(no: bool) -> &'static str {
+    if no { "No" } else { "Yes" }
 }
 
 fn slider_index(axis: &[String], value: Option<&str>) -> Option<usize> {
@@ -72,7 +71,44 @@ fn reset_override(launch: &mut Vars, custom: &mut Vars, var: &str) {
 }
 
 fn option_value_label(option: &LaunchOption, value: &str) -> String {
+    if option.env == "LARP_LINUX_GPU" {
+        return match value.to_ascii_lowercase().as_str() {
+            "nvidia" => "NVIDIA".to_owned(),
+            "amd" => "AMD".to_owned(),
+            "intel" => "Intel".to_owned(),
+            _ => shown(value),
+        };
+    }
+    if option.env == "LARP_DLSS_PRESET" {
+        let letter = value.to_ascii_uppercase();
+        return match letter.as_str() {
+            "A" | "B" | "C" | "D" | "E" | "F" => format!("{letter} — CNN Model"),
+            "J" | "K" => format!("{letter} — Transformer Model"),
+            "L" | "M" => format!("{letter} — 2nd-Generation Transformer"),
+            "G" => "G — Unused Preset".to_owned(),
+            "H" | "I" | "N" | "O" => format!("{letter} — Unspecified Preset"),
+            _ => shown(value),
+        };
+    }
+    if option.env == "LARP_TEXTURE_DETAIL" {
+        return match value {
+            "0" => "Full".to_owned(),
+            "1" => "1 Level Down".to_owned(),
+            "2" => "2 Levels Down".to_owned(),
+            _ => shown(value),
+        };
+    }
     if option.values.len() == 2 && option.values.contains(&"0") && option.values.contains(&"1") {
+        if matches!(
+            option.env,
+            "PROTON_NO_ESYNC" | "PROTON_NO_FSYNC" | "__GL_SHADER_DISK_CACHE_SKIP_CLEANUP"
+        ) {
+            return match value {
+                "0" => "Yes".to_owned(),
+                "1" => "No".to_owned(),
+                _ => shown(value),
+            };
+        }
         return match value {
             "0" => "No".to_owned(),
             "1" => "Yes".to_owned(),
@@ -86,32 +122,157 @@ fn option_value_label(option: &LaunchOption, value: &str) -> String {
     }
 }
 
+fn option_unset_value(option: &LaunchOption) -> &'static str {
+    match option.env {
+        "PROTONPATH" | "LARP_PRELOAD_THREADS" => "LARP Chooses",
+        "VKD3D_CONFIG" => "No Extra Options",
+        "VKD3D_DEBUG" => "None",
+        "PROTON_HIDE_NVIDIA_GPU" => "No",
+        "PROTON_NO_ESYNC" | "PROTON_NO_FSYNC" => "Proton Chooses",
+        "__GL_SHADER_DISK_CACHE" => "Yes",
+        "__GL_SHADER_DISK_CACHE_SKIP_CLEANUP" => "Yes",
+        _ => "Runtime",
+    }
+}
+
 /// Whether a launch option's row is left out: the frame generator means
 /// nothing while frame generation is off.
-fn is_hidden(var: &str, generation: Option<&str>) -> bool {
-    var == "LARP_FRAME_GENERATOR" && generation.is_some_and(|g| g.eq_ignore_ascii_case("off"))
+fn is_hidden(var: &str, generation: Option<&str>, upscaler: Option<&str>) -> bool {
+    (var == "LARP_FRAME_GENERATOR" && generation.is_some_and(|g| g.eq_ignore_ascii_case("off")))
+        || (var == "LARP_UPSCALER_SCALE" && upscaler.is_some_and(|u| u.eq_ignore_ascii_case("off")))
+        || (var == "LARP_DLSS_PRESET" && !upscaler.is_some_and(|u| u.eq_ignore_ascii_case("dlss")))
+}
+
+fn amd_only_option(var: &str) -> bool {
+    var == "LARP_ANTILAG2"
+}
+
+fn nvidia_only_option(var: &str) -> bool {
+    matches!(
+        var,
+        "LARP_REFLEX" | "__GL_SHADER_DISK_CACHE" | "__GL_SHADER_DISK_CACHE_SKIP_CLEANUP"
+    )
+}
+
+fn dead_option(var: &str) -> bool {
+    matches!(
+        var,
+        "__GL_THREADED_OPTIMIZATION"
+            | "WINE_LARGE_ADDRESS_AWARE"
+            | "DXVK_ASYNC"
+            | "PROTON_ENABLE_NVAPI"
+    )
+}
+
+fn troubleshooting_option(var: &str) -> bool {
+    matches!(
+        var,
+        "PROTON_HIDE_NVIDIA_GPU"
+            | "PROTON_NO_ESYNC"
+            | "PROTON_NO_FSYNC"
+            | "VKD3D_DEBUG"
+            | "VKD3D_CONFIG"
+            | "__GL_SHADER_DISK_CACHE"
+            | "__GL_SHADER_DISK_CACHE_SKIP_CLEANUP"
+            | "LARP_PIPELINE_BLOBS"
+    )
+}
+
+fn launch_option_group(var: &str) -> Option<&'static str> {
+    if troubleshooting_option(var) {
+        Some("Troubleshooting")
+    } else {
+        match var {
+            "LARP_PRELOAD_THREADS" | "LARP_PIPELINE_HOLD_PRIORITY" => Some("Graphics Cache"),
+            "LARP_LINUX_GPU" | "PROTONPATH" | "LARP_LINUX_INHIBIT_IDLE" => Some("Launch Setup"),
+            _ => Some("Other Launch Options"),
+        }
+    }
+}
+
+fn launch_group_order(group: Option<&str>) -> usize {
+    match group {
+        Some("Performance") => 0,
+        Some("Launch Setup") => 1,
+        Some("Graphics Cache") => 2,
+        Some("Other Launch Options") => 3,
+        Some("Troubleshooting") => 4,
+        _ => 5,
+    }
 }
 
 fn video_option_group(var: &str) -> Option<&'static str> {
     match var {
-        "LARP_FRAME_GENERATION"
-        | "LARP_FRAME_GENERATOR"
-        | "LARP_UPSCALER"
-        | "LARP_UPSCALER_SCALE"
-        | "LARP_DLSS_PRESET"
-        | "LARP_REFLEX"
-        | "LARP_FRAME_RATE"
-        | "LARP_TEXTURE_DETAIL"
-        | "LARP_DISPLAY_MODE"
-        | "LARP_LINUX_GPU" => Some("Video"),
-        "LARP_PRELOAD_THREADS" | "LARP_PIPELINE_HOLD_PRIORITY" | "LARP_PIPELINE_BLOBS" => {
-            Some("Graphics cache")
-        }
+        "LARP_DISPLAY_MODE" => Some("Display"),
+        "LARP_UPSCALER" | "LARP_UPSCALER_SCALE" | "LARP_DLSS_PRESET" => Some("Upscaling"),
+        "LARP_FRAME_GENERATION" | "LARP_FRAME_GENERATOR" => Some("Frame Generation"),
+        "LARP_REFLEX" | "LARP_ANTILAG2" => Some("Latency"),
+        "LARP_FRAME_RATE" => Some("Display"),
+        "LARP_TEXTURE_DETAIL" => Some("Textures / Memory"),
         _ => None,
     }
 }
 
 impl App {
+    pub(super) fn amd_selected(&self) -> bool {
+        let entry = self.config.entry();
+        let selected = env::effective(
+            "LARP_LINUX_GPU",
+            &entry.launch,
+            &self.linux_env,
+            &self.data_home,
+        )
+        .map(|(value, _)| value.to_ascii_lowercase());
+        match selected.as_deref() {
+            Some("amd") => true,
+            Some("nvidia") | Some("intel") => false,
+            _ => {
+                let mut nvidia = false;
+                let mut amd = false;
+                if let Ok(cards) = std::fs::read_dir("/sys/class/drm") {
+                    for card in cards.flatten().filter(|entry| {
+                        entry.file_name().to_string_lossy().starts_with("card")
+                            && !entry.file_name().to_string_lossy().contains('-')
+                    }) {
+                        let vendor = std::fs::read_to_string(card.path().join("device/vendor"))
+                            .unwrap_or_default();
+                        nvidia |= vendor.trim().eq_ignore_ascii_case("0x10de");
+                        amd |= vendor.trim().eq_ignore_ascii_case("0x1002");
+                    }
+                }
+                amd && !nvidia
+            }
+        }
+    }
+
+    fn nvidia_selected(&self) -> bool {
+        let entry = self.config.entry();
+        let selected = env::effective(
+            "LARP_LINUX_GPU",
+            &entry.launch,
+            &self.linux_env,
+            &self.data_home,
+        )
+        .map(|(value, _)| value.to_ascii_lowercase());
+        match selected.as_deref() {
+            Some("nvidia") => true,
+            Some("amd") | Some("intel") => false,
+            _ => std::fs::read_dir("/sys/class/drm").is_ok_and(|cards| {
+                cards.flatten().any(|card| {
+                    card.file_name().to_string_lossy().starts_with("card")
+                        && !card.file_name().to_string_lossy().contains('-')
+                        && std::fs::read_to_string(card.path().join("device/vendor"))
+                            .is_ok_and(|vendor| vendor.trim().eq_ignore_ascii_case("0x10de"))
+                })
+            }),
+        }
+    }
+
+    fn option_value(&self, var: &str) -> Option<String> {
+        let entry = self.config.entry();
+        env::effective(var, &entry.launch, &self.linux_env, &self.data_home).map(|(value, _)| value)
+    }
+
     /// What the game gets when the launcher leaves the variable alone.
     fn without_launcher(&self, var: &str) -> Option<(String, env::Source)> {
         env::effective(var, &Vars::new(), &self.linux_env, &self.data_home)
@@ -129,7 +290,7 @@ impl App {
         match (chosen, fallback) {
             (Some(value), _) => shown(value),
             (None, Some((value, _))) => shown(value),
-            (None, None) => "Default".to_owned(),
+            (None, None) => "Runtime".to_owned(),
         }
     }
 
@@ -141,28 +302,58 @@ impl App {
         let value = chosen
             .map(String::as_str)
             .or_else(|| fallback.as_ref().map(|(value, _)| value.as_str()));
-        value.map_or_else(|| "Default".to_owned(), |value| option_value_label(option, value))
+        value.map_or_else(
+            || option_unset_value(option).to_owned(),
+            |value| option_value_label(option, value),
+        )
     }
 
     /// The row's side note: what the launcher passes by default.
     fn source_note(fallback: &Option<(String, env::Source)>) -> String {
         match fallback {
             Some((value, _)) => format!("Default: {}.", shown(value)),
-            None => "Default: Game decides.".to_owned(),
+            None => "The game chooses this value at runtime.".to_owned(),
         }
     }
 
-    fn option_source_note(option: &LaunchOption, fallback: &Option<(String, env::Source)>) -> String {
+    fn option_source_note(
+        option: &LaunchOption,
+        fallback: &Option<(String, env::Source)>,
+    ) -> String {
         match fallback {
             Some((value, _)) => format!("Default: {}.", option_value_label(option, value)),
-            None => "Default: Game decides.".to_owned(),
+            None => match option.env {
+                "PROTONPATH" => "LARP picks an installed Proton build for this game.".to_owned(),
+                "LARP_PRELOAD_THREADS" => {
+                    "LARP picks a count from your processor and memory.".to_owned()
+                }
+                "VKD3D_CONFIG" => "No extra options are set unless a fix asks for them.".to_owned(),
+                "VKD3D_DEBUG" => "No additional logging is requested.".to_owned(),
+                "PROTON_HIDE_NVIDIA_GPU" => {
+                    "The NVIDIA GPU stays visible unless you hide it.".to_owned()
+                }
+                "PROTON_NO_ESYNC" | "PROTON_NO_FSYNC" => {
+                    "Proton and your system decide whether this is available.".to_owned()
+                }
+                "__GL_SHADER_DISK_CACHE" | "__GL_SHADER_DISK_CACHE_SKIP_CLEANUP" => {
+                    "NVIDIA's driver manages this setting.".to_owned()
+                }
+                _ => "The game chooses this value at runtime.".to_owned(),
+            },
         }
     }
 
     fn launch_option_row(&self, n: usize, option: &LaunchOption) -> MenuRow {
         let chosen = self.set_here(option.env);
         let fallback = self.without_launcher(option.env);
-        let text = Self::option_value_text(option, chosen, &fallback);
+        let text = if option.env == "LARP_TEXTURE_DETAIL" {
+            chosen.map_or_else(
+                || Self::option_value_text(option, chosen, &fallback),
+                |value| option_value_label(option, value),
+            )
+        } else {
+            Self::option_value_text(option, chosen, &fallback)
+        };
         let (action, control) = if option.values.is_empty() {
             (
                 Action::Var(option.env.to_owned()),
@@ -182,13 +373,12 @@ impl App {
                 .cloned()
                 .or_else(|| fallback.as_ref().map(|(value, _)| value.clone()));
             let index = slider_index(&axis, effective.as_deref());
-            let empty = index.is_some_and(|i| empty_slider_value(&axis[i]));
             (
                 Action::Launch(n),
                 Control::Slider {
                     index,
                     len: axis.len(),
-                    empty,
+                    zero: None,
                     text,
                 },
             )
@@ -197,7 +387,7 @@ impl App {
         };
         MenuRow {
             action,
-            label: option.label.to_owned(),
+            label: crate::style::title_case(option.label),
             control,
             about: option.about.to_owned(),
             warning: None,
@@ -207,30 +397,32 @@ impl App {
                 Self::option_source_note(option, &fallback),
                 option.env
             ),
-            can_reset: self.set_here(option.env).is_some(),
-            group: None,
+            can_reset: true,
+            group: launch_option_group(option.env).map(str::to_owned),
         }
     }
 
     pub(super) fn video_option_rows(&self) -> Vec<MenuRow> {
-        let entry = self.config.entry();
-        let generation = env::effective(
-            "LARP_FRAME_GENERATION",
-            &entry.launch,
-            &self.linux_env,
-            &self.data_home,
-        );
-        let hidden = generation.as_ref().map(|(value, _)| value.as_str());
+        if self.tab == 0 {
+            return Vec::new();
+        }
+        let generation = self.option_value("LARP_FRAME_GENERATION");
+        let hidden = generation.as_deref();
+        let upscaler = self.option_value("LARP_UPSCALER");
         LAUNCH_OPTIONS
             .iter()
             .enumerate()
             .filter_map(|(n, option)| {
                 let group = video_option_group(option.env)?;
-                if self.settings.has_env(option.env) || is_hidden(option.env, hidden) {
+                if (amd_only_option(option.env) && !self.amd_selected())
+                    || (nvidia_only_option(option.env) && !self.nvidia_selected())
+                    || self.settings.has_env(option.env)
+                    || is_hidden(option.env, hidden, upscaler.as_deref())
+                {
                     return None;
                 }
                 let mut row = self.launch_option_row(n, option);
-                row.group = (group != "Video").then(|| group.to_owned());
+                row.group = Some(group.to_owned());
                 Some(row)
             })
             .collect()
@@ -241,13 +433,13 @@ impl App {
         let toggle = |action, label: &str, off: bool, about: &str, footnote: String| MenuRow {
             action,
             label: label.to_owned(),
-            control: Control::Pick(if off { "off" } else { "on" }.to_owned()),
+            control: Control::Pick(positive_toggle(off).to_owned()),
             about: about.to_owned(),
             warning: None,
             flag: false,
             footnote,
-            can_reset: off,
-            group: None,
+            can_reset: true,
+            group: Some("Performance".to_owned()),
         };
         let mut gamemode = toggle(
             Action::GameMode,
@@ -257,7 +449,7 @@ impl App {
             "Applies on next launch.".to_owned(),
         );
         if !game::on_path("gamemoderun") {
-            gamemode.control = Control::Info("not installed".to_owned());
+            gamemode.control = Control::Info("Not Installed".to_owned());
             gamemode.warning = Some("gamemoderun was not found. Install GameMode (the gamemode package) and this switch works.".to_owned());
             gamemode.flag = true;
         }
@@ -268,27 +460,30 @@ impl App {
             "Keeps what the game process writes to stderr (Wine and vkd3d-proton report a GPU hang there) in LARP's data folder as stderr-<build folder>.log. The previous run's log is kept as .1. A build script that keeps its own stderr leaves this one nearly empty.",
             "Applies on next launch.".to_owned(),
         );
-        let mut rows = vec![gamemode, crash];
-        let generation = env::effective(
-            "LARP_FRAME_GENERATION",
-            &entry.launch,
-            &self.linux_env,
-            &self.data_home,
+        let mut crash = crash;
+        crash.group = Some("Troubleshooting".to_owned());
+        crash.about = format!(
+            "Settings for tracking down problems. Leave these alone unless a fix or a bug report asks you to change them.\n\n{}",
+            crash.about
         );
-        let hidden = generation.as_ref().map(|(value, _)| value.as_str());
+        let mut rows = vec![gamemode, crash];
+        let hidden = self.option_value("LARP_FRAME_GENERATION");
+        let upscaler = self.option_value("LARP_UPSCALER");
         rows.extend(
             LAUNCH_OPTIONS
                 .iter()
                 .enumerate()
                 .filter(|(_, o)| {
-                    !is_hidden(o.env, hidden)
-                        && !self.settings.has_env(o.env)
+                    !is_hidden(o.env, hidden.as_deref(), upscaler.as_deref())
+                        && !(amd_only_option(o.env) && !self.amd_selected())
+                        && !(nvidia_only_option(o.env) && !self.nvidia_selected())
+                        && (!self.settings.has_env(o.env) || o.env == "LARP_PRELOAD_THREADS")
                         && video_option_group(o.env).is_none()
                 })
                 .map(|(n, option)| self.launch_option_row(n, option)),
         );
         // Environment variables that have no row of their own
-        rows.extend(env::extra_names(&self.linux_env).into_iter().filter(|name| !self.settings.has_env(name)).map(|name| {
+        rows.extend(env::extra_names(&self.linux_env).into_iter().filter(|name| !self.settings.has_env(name) && !dead_option(name)).map(|name| {
             let fallback = self.without_launcher(name);
             MenuRow {
                 action: Action::Var(name.to_owned()),
@@ -302,7 +497,7 @@ impl App {
                 flag: false,
                 footnote: format!("{}\nApplies on next launch.", Self::source_note(&fallback)),
                 can_reset: self.set_here(name).is_some(),
-                group: None,
+                group: Some("Other Launch Options".to_owned()),
             }
         }));
         let custom = &entry.custom;
@@ -319,8 +514,33 @@ impl App {
             flag: false,
             footnote: format!("Applies on next launch.\n{}", list.join("\n")),
             can_reset: false,
-            group: None,
+            group: Some("Other Launch Options".to_owned()),
         });
+        if let Some(mut cache_row) = self.all_setting_rows().into_iter().find(
+            |row| matches!(&row.action, Action::Setting(key) if key == "keep_graphics_pipelines"),
+        ) {
+            cache_row.group = Some("Troubleshooting".to_owned());
+            rows.push(cache_row);
+        }
+        if let Some(crash_row) = rows
+            .iter_mut()
+            .find(|row| matches!(row.action, Action::CrashLog))
+        {
+            crash_row.group = Some("Troubleshooting".to_owned());
+        }
+        for row in &mut rows {
+            if row.group.as_deref() == Some("Troubleshooting")
+                && !row
+                    .about
+                    .starts_with("Settings for tracking down problems.")
+            {
+                row.about = format!(
+                    "Settings for tracking down problems. Leave these alone unless a fix or a bug report asks you to change them.\n\n{}",
+                    row.about
+                );
+            }
+        }
+        rows.sort_by_key(|row| launch_group_order(row.group.as_deref()));
         rows
     }
 
@@ -454,11 +674,19 @@ impl App {
             ui.set_width(620.0);
             if let Some(name) = editor.only.clone() {
                 let option = LAUNCH_OPTIONS.iter().find(|o| o.env == name);
-                ui.label(RichText::new(name.to_uppercase()).font(style::head(30.0)));
+                let title = option.map_or_else(
+                    || "Custom Launch Option".to_owned(),
+                    |option| crate::style::title_case(option.label),
+                );
+                ui.label(RichText::new(&title).font(style::head(30.0)));
                 let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 3.0), egui::Sense::hover());
                 ui.painter().rect_filled(rect, 0.0, style::PINK);
                 ui.add_space(8.0);
-                let field = ui.add(TextEdit::singleline(&mut editor.value).desired_width(580.0));
+                let field = ui.add(
+                    TextEdit::singleline(&mut editor.value)
+                        .desired_width(580.0)
+                        .horizontal_align(egui::Align::Center),
+                );
                 if !std::mem::replace(&mut editor.asked, true) {
                     field.request_focus();
                 }
@@ -518,7 +746,13 @@ impl App {
                         |ui| ui.add(egui::Label::new(RichText::new(name.as_str()).monospace().size(14.0)).truncate()),
                     );
                     ui.label("=");
-                    changed |= ui.add(TextEdit::singleline(value).desired_width(250.0)).changed();
+                    changed |= ui
+                        .add(
+                            TextEdit::singleline(value)
+                                .desired_width(250.0)
+                                .horizontal_align(egui::Align::Center),
+                        )
+                        .changed();
                     if button(ui, "REMOVE") {
                         remove = Some(name.clone());
                     }
@@ -540,7 +774,12 @@ impl App {
                     name.request_focus();
                 }
                 ui.label("=");
-                let value = ui.add(TextEdit::singleline(&mut editor.value).hint_text("value").desired_width(250.0));
+                let value = ui.add(
+                    TextEdit::singleline(&mut editor.value)
+                        .hint_text("Value")
+                        .desired_width(250.0)
+                        .horizontal_align(egui::Align::Center),
+                );
                 let enter = (name.lost_focus() || value.lost_focus()) && ui.input(|i| i.key_pressed(Key::Enter));
                 add = button(ui, "ADD") || enter;
             });
@@ -575,11 +814,11 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::{
-        empty_slider_value, is_amount, is_hidden, option_value_label, reset_override, slider_axis,
+        is_amount, is_hidden, option_value_label, positive_toggle, reset_override, slider_axis,
         slider_index, slider_number, step_axis, step_effective, video_option_group,
     };
-    use launcher::runtime::larp::env::LAUNCH_OPTIONS;
     use launcher::runtime::Vars;
+    use launcher::runtime::larp::env::LAUNCH_OPTIONS;
 
     #[test]
     fn every_launch_slider_has_one_monotonic_position_per_value() {
@@ -625,12 +864,6 @@ mod tests {
     }
 
     #[test]
-    fn off_is_empty_but_a_thirty_fps_cap_is_not() {
-        assert!(empty_slider_value("off"));
-        assert!(!empty_slider_value("30"));
-    }
-
-    #[test]
     fn reset_removes_launcher_and_custom_values() {
         let mut launch = Vars::from([("LARP_FRAME_RATE".to_owned(), "120".to_owned())]);
         let mut custom = Vars::from([("LARP_FRAME_RATE".to_owned(), "240".to_owned())]);
@@ -643,7 +876,7 @@ mod tests {
     fn boolean_values_and_error_levels_use_plain_labels() {
         let binary = LAUNCH_OPTIONS
             .iter()
-            .find(|option| option.env == "PROTON_ENABLE_NVAPI")
+            .find(|option| option.env == "__GL_SHADER_DISK_CACHE")
             .unwrap();
         assert_eq!(option_value_label(binary, "1"), "Yes");
         assert_eq!(option_value_label(binary, "0"), "No");
@@ -659,22 +892,55 @@ mod tests {
             .iter()
             .find(|option| option.env == "LARP_TEXTURE_DETAIL")
             .unwrap();
-        assert_eq!(option_value_label(texture, "1"), "1");
+        assert_eq!(option_value_label(texture, "1"), "1 Level Down");
     }
 
     #[test]
-    fn visual_launch_options_belong_to_video_or_graphics_cache() {
-        assert_eq!(video_option_group("LARP_DLSS_PRESET"), Some("Video"));
-        assert_eq!(video_option_group("LARP_DISPLAY_MODE"), Some("Video"));
-        assert_eq!(video_option_group("LARP_PIPELINE_BLOBS"), Some("Graphics cache"));
-        assert_eq!(video_option_group("PROTON_ENABLE_NVAPI"), None);
+    fn positive_names_invert_negative_environment_switches() {
+        let esync = LAUNCH_OPTIONS
+            .iter()
+            .find(|option| option.env == "PROTON_NO_ESYNC")
+            .unwrap();
+        let fsync = LAUNCH_OPTIONS
+            .iter()
+            .find(|option| option.env == "PROTON_NO_FSYNC")
+            .unwrap();
+        let cleanup = LAUNCH_OPTIONS
+            .iter()
+            .find(|option| option.env == "__GL_SHADER_DISK_CACHE_SKIP_CLEANUP")
+            .unwrap();
+        for option in [esync, fsync, cleanup] {
+            assert_eq!(option_value_label(option, "1"), "No");
+            assert_eq!(option_value_label(option, "0"), "Yes");
+        }
+        assert_eq!(esync.label, "Esync");
+        assert_eq!(fsync.label, "Fsync");
+        assert_eq!(cleanup.label, "NVIDIA Cache Cleanup");
+        assert_eq!(positive_toggle(false), "Yes");
+        assert_eq!(positive_toggle(true), "No");
+    }
+
+    #[test]
+    fn video_options_have_logical_groups() {
+        assert_eq!(video_option_group("LARP_DLSS_PRESET"), Some("Upscaling"));
+        assert_eq!(video_option_group("LARP_DISPLAY_MODE"), Some("Display"));
+        assert_eq!(video_option_group("LARP_PIPELINE_BLOBS"), None);
+        assert!(!LAUNCH_OPTIONS.iter().any(|option| matches!(
+            option.env,
+            "__GL_THREADED_OPTIMIZATION"
+                | "WINE_LARGE_ADDRESS_AWARE"
+                | "DXVK_ASYNC"
+                | "PROTON_ENABLE_NVAPI"
+        )));
     }
 
     #[test]
     fn the_generator_row_shows_only_while_frame_generation_is_on() {
-        assert!(is_hidden("LARP_FRAME_GENERATOR", Some("off")));
-        assert!(!is_hidden("LARP_FRAME_GENERATOR", Some("2x")));
-        assert!(!is_hidden("LARP_FRAME_GENERATOR", None));
-        assert!(!is_hidden("LARP_REFLEX", Some("off")));
+        assert!(is_hidden("LARP_FRAME_GENERATOR", Some("off"), None));
+        assert!(!is_hidden("LARP_FRAME_GENERATOR", Some("2x"), None));
+        assert!(!is_hidden("LARP_FRAME_GENERATOR", None, None));
+        assert!(!is_hidden("LARP_REFLEX", Some("off"), None));
+        assert!(is_hidden("LARP_UPSCALER_SCALE", None, Some("off")));
+        assert!(is_hidden("LARP_DLSS_PRESET", None, Some("fsr")));
     }
 }

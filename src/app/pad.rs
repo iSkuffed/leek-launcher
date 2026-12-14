@@ -283,7 +283,10 @@ mod tests {
     #[test]
     fn sticks_need_the_deadzone_and_repeat() {
         let mut pad = pad();
-        assert!(pad.handle(&[Raw::Axis(Axis::LeftStickX, 0.3)], true, 0.0).is_empty());
+        assert!(
+            pad.handle(&[Raw::Axis(Axis::LeftStickX, 0.3)], true, 0.0)
+                .is_empty()
+        );
         assert_eq!(pad.mode(), Mode::Keyboard);
         let down = Raw::Axis(Axis::LeftStickY, -0.9);
         assert_eq!(pad.handle(&[down], true, 1.0), [Nav::Down]);
@@ -294,7 +297,10 @@ mod tests {
         // let go, and the next push moves at once
         pad.handle(&[Raw::Axis(Axis::LeftStickY, 0.0)], true, 1.6);
         assert!(!pad.holding());
-        assert_eq!(pad.handle(&[Raw::Axis(Axis::LeftStickY, 1.0)], true, 1.7), [Nav::Up]);
+        assert_eq!(
+            pad.handle(&[Raw::Axis(Axis::LeftStickY, 1.0)], true, 1.7),
+            [Nav::Up]
+        );
     }
 
     #[test]

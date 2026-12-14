@@ -161,23 +161,30 @@ impl App {
         ui.horizontal_top(|ui| {
             ui.add_space((full.x - width) / 2.0);
             // logo, button and status share one centre line
-            ui.allocate_ui_with_layout(vec2(left, full.y), egui::Layout::top_down(egui::Align::Center), |ui| {
-                ui.set_width(left);
-                ui.add_space(full.y * 0.14);
-                let size = self.game_logo.size_vec2();
-                ui.add(egui::Image::new(&self.game_logo).fit_to_exact_size(size * (left / size.x).min(270.0 / size.y)));
-                ui.add_space(30.0);
-                let text = match (self.blocker(), self.game_running()) {
-                    (_, true) => "RUNNING",
-                    (Some(_), _) => "SET UP",
-                    _ => "PLAY",
-                };
-                if style::big_button(ui, text, 300.0, !self.busy()) {
-                    self.play_or_set_up();
-                }
-                ui.add_space(14.0);
-                ui.label(RichText::new(self.status()).size(15.0));
-            });
+            ui.allocate_ui_with_layout(
+                vec2(left, full.y),
+                egui::Layout::top_down(egui::Align::Center),
+                |ui| {
+                    ui.set_width(left);
+                    ui.add_space(full.y * 0.14);
+                    let size = self.game_logo.size_vec2();
+                    ui.add(
+                        egui::Image::new(&self.game_logo)
+                            .fit_to_exact_size(size * (left / size.x).min(270.0 / size.y)),
+                    );
+                    ui.add_space(30.0);
+                    let text = match (self.blocker(), self.game_running()) {
+                        (_, true) => "RUNNING",
+                        (Some(_), _) => "SET UP",
+                        _ => "PLAY",
+                    };
+                    if style::big_button(ui, text, 300.0, !self.busy()) {
+                        self.play_or_set_up();
+                    }
+                    ui.add_space(14.0);
+                    ui.label(RichText::new(self.status()).size(15.0));
+                },
+            );
             ui.add_space(24.0);
             ui.vertical(|ui| {
                 ui.set_max_width(width - left - 24.0);
@@ -211,29 +218,29 @@ impl App {
                         ui.add(egui::Label::new(RichText::new(&value).size(14.0)).truncate()).on_hover_text(value);
                     });
                 };
-                let path = |p: &Option<PathBuf>| p.as_deref().map_or("not set".to_owned(), short);
+                let path = |p: &Option<PathBuf>| p.as_deref().map_or("Not Set".to_owned(), short);
                 fact(ui, self.config.runtime.name(), path(&self.config.entry().dir));
                 fact(ui, "Game", path(&self.config.game_exe));
                 let value = |var: &str| {
                     env::effective(var, &self.config.entry().launch, &self.linux_env, &self.data_home)
-                        .map_or("auto".to_owned(), |(v, _)| v)
+                        .map_or("Game Chooses".to_owned(), |(v, _)| v)
                 };
                 fact(ui, "Upscaler", format!("{}, {}", shown(&value("LARP_UPSCALER")), shown(&value("LARP_UPSCALER_SCALE"))));
-                fact(ui, "Frame generation", shown(&value("LARP_FRAME_GENERATION")));
+                fact(ui, "Frame Generation", shown(&value("LARP_FRAME_GENERATION")));
                 let vise_text = match self.vise_state() {
                     Some(vise::State::Installed { enabled, version }) => format!(
                         "{}{}",
                         if enabled { "on" } else { "off" },
                         version.map_or(String::new(), |v| format!(" (v{v})"))
                     ),
-                    _ => "not installed".to_owned(),
+                    _ => "Not Installed".to_owned(),
                 };
                 fact(ui, "VISE", shown(&vise_text));
                 if self.linux_env.contains_key("WINEDLLOVERRIDES")
                     && matches!(self.vise_state(), Some(vise::State::Installed { enabled: true, .. }))
                 {
                     ui.label(
-                        RichText::new("Set WINEDLLOVERRIDES to xinput1_4=n,b under Launch Options or VISE will not load.")
+                        RichText::new("Set the VISE controller override in Launch Options or VISE will not load.")
                             .color(style::WARN),
                     );
                 }

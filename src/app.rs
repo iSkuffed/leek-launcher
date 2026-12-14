@@ -14,17 +14,17 @@ mod settings;
 mod updates;
 
 use crate::style::{self, Control, Event};
-use glyphs::Prompt;
-use pad::{Mode, Nav, Pad};
 use eframe::egui::{
     self, Align, Align2, Frame, Key, Layout, Margin, Modifiers, Rect, RichText, Sense, pos2, vec2,
 };
+use glyphs::Prompt;
 use launcher::{
     ABOUT, SUBTITLE,
     config::{self, Config},
     net::Asset,
     runtime::{Runtime, Vars, larp::env},
 };
+use pad::{Mode, Nav, Pad};
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -350,7 +350,9 @@ impl App {
         match action {
             Action::Setting(key) => self.change_setting(key, event),
             Action::Launch(option) => self.change_option(*option, event),
-            Action::Custom if matches!(event, Event::Activate) => self.custom = Some(options::Editor::default()),
+            Action::Custom if matches!(event, Event::Activate) => {
+                self.custom = Some(options::Editor::default())
+            }
             Action::Custom => {}
             Action::Var(name) if matches!(event, Event::Activate) => self.edit_var(name),
             Action::Var(name) if matches!(event, Event::Reset) => {
@@ -441,7 +443,11 @@ impl App {
         match nav {
             Nav::Page(n) => return self.go(PAGES[n].0),
             Nav::PagePrev | Nav::PageNext => {
-                let by = if nav == Nav::PagePrev { PAGES.len() - 1 } else { 1 };
+                let by = if nav == Nav::PagePrev {
+                    PAGES.len() - 1
+                } else {
+                    1
+                };
                 return self.go(PAGES[(self.page_entry() + by) % PAGES.len()].0);
             }
             // LB and RB lead back into the page, and turn its tab
@@ -459,7 +465,9 @@ impl App {
             _ if self.page == Page::Play => {}
             Nav::TabPrev => self.turn_tab(-1),
             Nav::TabNext => self.turn_tab(1),
-            Nav::Up | Nav::Down | Nav::Left | Nav::Right | Nav::Select | Nav::Reset => self.in_rows(nav),
+            Nav::Up | Nav::Down | Nav::Left | Nav::Right | Nav::Select | Nav::Reset => {
+                self.in_rows(nav)
+            }
             _ => {}
         }
     }
@@ -501,7 +509,11 @@ impl App {
                 return;
             }
             Nav::Down => {
-                self.selected = if self.selected == last { 0 } else { self.selected + 1 };
+                self.selected = if self.selected == last {
+                    0
+                } else {
+                    self.selected + 1
+                };
                 self.scroll_to_selected = true;
                 return;
             }
@@ -518,7 +530,11 @@ impl App {
         if self.custom.is_some() {
             // the editor's text fields own the keyboard; B closes it
             let (focused, now) = ctx.input(|i| (i.focused, i.time));
-            if self.pad.poll(focused, self.game_running(), now).contains(&Nav::Back) {
+            if self
+                .pad
+                .poll(focused, self.game_running(), now)
+                .contains(&Nav::Back)
+            {
                 self.custom = None;
             }
             return;
@@ -638,7 +654,10 @@ impl App {
             let response = ui.interact(rect, ui.id().with(runtime.name()), sense);
             let chosen = runtime == self.config.runtime;
             let focused = self.side.is_some()
-                && self.side == focus::items().iter().position(|i| *i == focus::Item::Runtime(runtime));
+                && self.side
+                    == focus::items()
+                        .iter()
+                        .position(|i| *i == focus::Item::Runtime(runtime));
             if focused {
                 style::highlight(ui.painter(), rect);
             }
@@ -650,7 +669,11 @@ impl App {
             };
             let dot = pos2(left + 6.0, rect.center().y);
             if chosen {
-                ui.painter().circle_filled(dot, 4.0, if focused { style::INK } else { style::PINK });
+                ui.painter().circle_filled(
+                    dot,
+                    4.0,
+                    if focused { style::INK } else { style::PINK },
+                );
             } else {
                 ui.painter()
                     .circle_stroke(dot, 4.0, egui::Stroke::new(1.0_f32, color));
@@ -713,7 +736,15 @@ impl App {
                 hint(ui, Prompt::Play, "PLAY");
                 hint(ui, Prompt::Back, "SIDEBAR");
             } else {
-                hint(ui, Prompt::Select, if binding.is_some() { "CHANGE" } else { "SELECT" });
+                hint(
+                    ui,
+                    Prompt::Select,
+                    if binding.is_some() {
+                        "CHANGE"
+                    } else {
+                        "SELECT"
+                    },
+                );
                 hint(ui, Prompt::Back, "SIDEBAR");
                 if self.tab_names().len() > 1 {
                     hint(ui, Prompt::Tabs, "TAB");
@@ -826,9 +857,11 @@ impl App {
                             }) {
                                 ui.add_space(13.0);
                                 ui.label(
-                                    RichText::new(row.group.as_deref().unwrap_or_default().to_uppercase())
-                                        .font(style::head(18.0))
-                                        .color(style::TEXT),
+                                    RichText::new(style::title_case(
+                                        row.group.as_deref().unwrap_or_default(),
+                                    ))
+                                    .font(style::head(18.0))
+                                    .color(style::TEXT),
                                 );
                                 ui.add_space(3.0);
                             }
@@ -951,11 +984,12 @@ impl eframe::App for App {
         // the page dims while the sidebar has the focus
         let dim = ctx.animate_bool_with_time("sidebar-dim".into(), self.side.is_some(), 0.12);
         if dim > 0.0 {
-            ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, "dim".into())).rect_filled(
-                sky,
-                0.0,
-                egui::Color32::from_black_alpha((170.0 * dim) as u8),
-            );
+            ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, "dim".into()))
+                .rect_filled(
+                    sky,
+                    0.0,
+                    egui::Color32::from_black_alpha((170.0 * dim) as u8),
+                );
         }
         self.custom_editor(ctx);
         self.chrome.show(ctx);

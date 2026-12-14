@@ -89,7 +89,7 @@ mod tests {
         let slider = |index| Control::Slider {
             index,
             len: 6,
-            empty: false,
+            zero: None,
             text: String::new(),
         };
         assert!(leaves_page(Nav::Left, None));

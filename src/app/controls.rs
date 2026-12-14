@@ -97,7 +97,9 @@ fn option_shown(option: Opt, value: &str) -> String {
 }
 
 fn hundredths(value: &str) -> i32 {
-    value.parse::<f32>().map_or(100, |v| (v * 100.0).round() as i32)
+    value
+        .parse::<f32>()
+        .map_or(100, |v| (v * 100.0).round() as i32)
 }
 
 /// The next step of the slider in the direction of `by`.
@@ -241,7 +243,7 @@ impl App {
         });
         let env = self.control_env();
         let doc = &self.controls.doc;
-        let footnote = |default: String| format!("Default: {default}\nApplies on next launch.");
+        let footnote = |default: String| format!("Reset Value: {default}\nApplies on next launch.");
         let option_row = |option: Opt| {
             let (label, about) = option_text(option);
             let value = doc.value(option, &env);
@@ -253,14 +255,21 @@ impl App {
                 Control::Slider {
                     index: Some((now.clamp(SENS_MIN, max) - SENS_MIN) as usize),
                     len: (max - SENS_MIN + 1) as usize,
-                    empty: false,
+                    zero: None,
                     text,
                 }
             } else {
                 Control::Pick(text)
             };
             MenuRow {
-                group: None,
+                group: Some(
+                    match option {
+                        Opt::Sensitivity | Opt::WheelInvert => "Mouse",
+                        Opt::InvertY | Opt::AutoCenter => "Camera",
+                        Opt::KeyboardDriving => "Driving",
+                    }
+                    .to_owned(),
+                ),
                 action: Action::Controls(Row::Option(option)),
                 label: label.to_owned(),
                 control,
@@ -268,7 +277,7 @@ impl App {
                 warning: running.clone(),
                 flag: false,
                 footnote: footnote(option_shown(option, &default)),
-                can_reset: value != default,
+                can_reset: true,
             }
         };
         if self.tab == 0 {
@@ -281,7 +290,7 @@ impl App {
             });
             let warnings: Vec<String> = pending.iter().chain(&running).cloned().collect();
             let mut rows = vec![MenuRow {
-                group: None,
+                group: Some("Profile".to_owned()),
                 action: Action::Controls(Row::Profile),
                 label: "Profile".to_owned(),
                 control: Control::Pick(profile.label().to_owned()),
@@ -289,13 +298,13 @@ impl App {
                 warning: (!warnings.is_empty()).then(|| warnings.join("\n\n")),
                 flag: pending.is_some(),
                 footnote: footnote(Profile::Classic.label().to_owned()),
-                can_reset: profile != Profile::Classic,
+                can_reset: true,
             }];
             rows.extend(
                 [
                     Opt::Sensitivity,
-                    Opt::InvertY,
                     Opt::WheelInvert,
+                    Opt::InvertY,
                     Opt::AutoCenter,
                     Opt::KeyboardDriving,
                 ]
@@ -331,18 +340,18 @@ impl App {
                 let flag = !warnings.is_empty();
                 warnings.extend(running.clone());
                 let default = doc.default_keys(binding, &env);
-                let listening = self
-                    .controls
-                    .capture
-                    .as_ref()
-                    .filter(|c| c.binding == n);
+                let listening = self.controls.capture.as_ref().filter(|c| c.binding == n);
                 let replacing = listening.is_some_and(|c| !c.add);
                 MenuRow {
-                    group: None,
+                    group: Some(GROUPS[binding.group].to_owned()),
                     action: Action::Controls(Row::Binding(n)),
                     label: binding.label.to_owned(),
                     control: Control::Keys {
-                        keys: if replacing { Vec::new() } else { keys[n].clone() },
+                        keys: if replacing {
+                            Vec::new()
+                        } else {
+                            keys[n].clone()
+                        },
                         shared: shared.iter().map(|&(_, vk)| vk).collect(),
                         listening: listening.is_some(),
                         add: !binding.single && !keys[n].is_empty() && listening.is_none(),
@@ -351,7 +360,7 @@ impl App {
                     warning: (!warnings.is_empty()).then(|| warnings.join("\n\n")),
                     flag,
                     footnote: footnote(key_list(&default)),
-                    can_reset: keys[n] != default,
+                    can_reset: true,
                 }
             })
             .collect()
@@ -384,7 +393,11 @@ impl App {
             Row::Option(option) => self.change_control_option(option, event),
             Row::Binding(n) => {
                 let binding = &BINDINGS[n];
-                let has_key = !self.controls.doc.keys(binding, &self.control_env()).is_empty();
+                let has_key = !self
+                    .controls
+                    .doc
+                    .keys(binding, &self.control_env())
+                    .is_empty();
                 let add = match event {
                     Event::Reset => {
                         return self.edit_controls(&Edit::Keys(binding, None));
@@ -495,22 +508,39 @@ impl App {
         let mut clear = false;
         input.events.retain(|event| {
             let got = match *event {
-                egui::Event::Key { key: Key::Escape, pressed: true, .. } => {
+                egui::Event::Key {
+                    key: Key::Escape,
+                    pressed: true,
+                    ..
+                } => {
                     cancel = true;
                     return false;
                 }
-                egui::Event::Key { key: Key::Delete, pressed: true, .. } => {
+                egui::Event::Key {
+                    key: Key::Delete,
+                    pressed: true,
+                    ..
+                } => {
                     clear = true;
                     return false;
                 }
-                egui::Event::Key { key, physical_key, pressed: true, repeat: false, .. } => {
-                    vk_of(key, physical_key)
-                }
+                egui::Event::Key {
+                    key,
+                    physical_key,
+                    pressed: true,
+                    repeat: false,
+                    ..
+                } => vk_of(key, physical_key),
                 // egui turns Ctrl+C, X and V into these
                 egui::Event::Copy => Some(b'C'),
                 egui::Event::Cut => Some(b'X'),
                 egui::Event::Paste(_) => Some(b'V'),
-                egui::Event::PointerButton { pos, button, pressed: true, .. } => {
+                egui::Event::PointerButton {
+                    pos,
+                    button,
+                    pressed: true,
+                    ..
+                } => {
                     // the window's own buttons still work
                     if pos.y < chrome::BAR {
                         cancel = true;
@@ -546,7 +576,9 @@ impl App {
         } else if let Some(vk) = pressed {
             self.pad.used_keyboard();
             match vk {
-                Some(0x79) => self.message = "F10 opens the game's own menu. Choose another key.".to_owned(),
+                Some(0x79) => {
+                    self.message = "F10 opens the game's own menu. Choose another key.".to_owned()
+                }
                 Some(vk) => self.finish_capture(Some(vk)),
                 None => self.message = "That key cannot be used. Choose another one.".to_owned(),
             }
@@ -564,7 +596,8 @@ impl App {
 
     /// The right-hand panel, with the mouse's way to say yes to a preset.
     pub(super) fn controls_detail(&mut self, ui: &mut egui::Ui, row: &MenuRow) {
-        let ask = matches!(row.action, Action::Controls(Row::Profile)) && self.controls.pending.is_some();
+        let ask =
+            matches!(row.action, Action::Controls(Row::Profile)) && self.controls.pending.is_some();
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
             if ask {
                 let text = RichText::new("REPLACE MY KEYS").font(style::head(20.0));
