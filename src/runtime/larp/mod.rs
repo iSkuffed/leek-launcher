@@ -8,11 +8,11 @@ pub mod vise;
 
 use crate::{
     config::Entry,
-    detect, game,
+    detect, game, host,
     net::{self, Asset},
-    runtime::{Plan, Vars},
+    runtime::{self, Plan, Vars},
 };
-use anyhow::{Context as _, Result, bail};
+use anyhow::Result;
 use std::{
     path::{Path, PathBuf},
     process::Child,
@@ -34,13 +34,7 @@ pub fn is_dir(dir: &Path) -> bool {
 
 /// `dir` or the folder just inside it that is a LARP folder.
 pub fn find_dir(dir: &Path) -> Option<PathBuf> {
-    if is_dir(dir) {
-        return Some(dir.to_owned());
-    }
-    std::fs::read_dir(dir)
-        .ok()?
-        .filter_map(|e| Some(e.ok()?.path()))
-        .find(|p| is_dir(p))
+    runtime::find_in(dir, is_dir)
 }
 
 /// The LARP folders under `home`, newest `bin/larp.exe` first.
@@ -109,35 +103,10 @@ pub fn game_hints(dirs: &[&Path], linux_env: &Vars, home: &Path) -> Vec<PathBuf>
     hints
 }
 
-/// Downloads a release and unpacks it into `root/<tag>`, which must not hold a
-/// LARP already: an install is never written over.
+/// Downloads a release and unpacks it into `root/<tag>`, never over a LARP
+/// already there.
 pub fn install(asset: &Asset, root: &Path, progress: &mut dyn FnMut(u64)) -> Result<PathBuf> {
-    let dest = root.join(&asset.tag);
-    if let Some(found) = find_dir(&dest) {
-        return Ok(found);
-    }
-    if dest.exists() {
-        bail!(
-            "{} exists but holds no LARP; move it away first",
-            dest.display()
-        );
-    }
-    std::fs::create_dir_all(root).with_context(|| format!("creating {}", root.display()))?;
-    let zip = root.join(format!("{}.part", asset.name));
-    let staging = root.join(format!(".{}.unpacking", asset.tag));
-    let result = (|| {
-        net::download(asset, &zip, progress)?;
-        let _ = std::fs::remove_dir_all(&staging);
-        net::unzip(&zip, &staging)?;
-        if find_dir(&staging).is_none() {
-            bail!("{} holds no bin/larp.exe and linux/run.sh", asset.name);
-        }
-        std::fs::rename(&staging, &dest)?;
-        find_dir(&dest).context("the unpacked folder vanished")
-    })();
-    let _ = std::fs::remove_file(&zip);
-    let _ = std::fs::remove_dir_all(&staging);
-    result
+    runtime::install_into(asset, root, progress, is_dir, net::unzip)
 }
 
 /// The releases that have a Linux package, newest first.
@@ -223,22 +192,17 @@ fn environment(entry: &Entry, linux_env: &Vars, vise: bool, data: Option<&Path>)
 
 /// Whether any process is running `larp.exe`, started by us or not.
 pub fn running() -> bool {
-    let Ok(processes) = std::fs::read_dir("/proc") else {
-        return false;
-    };
-    processes
-        .filter_map(Result::ok)
-        .any(|entry| std::fs::read(entry.path().join("cmdline")).is_ok_and(|line| runs_larp(&line)))
+    host::any_process(|line| runs(line, b"larp.exe"))
 }
 
-/// A Wine process has `…\larp.exe` as one of its arguments.
-fn runs_larp(cmdline: &[u8]) -> bool {
+/// A Wine process has `…\larp.exe` (or `exe`) as one of its arguments.
+pub(crate) fn runs(cmdline: &[u8], exe: &[u8]) -> bool {
     cmdline.split(|&b| b == 0).any(|arg| {
         let name = arg
             .rsplit(|&b| b == b'/' || b == b'\\')
             .next()
             .unwrap_or(arg);
-        name.eq_ignore_ascii_case(b"larp.exe")
+        name.eq_ignore_ascii_case(exe)
     })
 }
 
@@ -366,10 +330,11 @@ mod tests {
 
     #[test]
     fn finds_larp_among_command_lines() {
-        assert!(runs_larp(b"Z:\\games\\Larp\\bin\\larp.exe\0run\0"));
-        assert!(runs_larp(b"/usr/bin/wine\0/x/larp.exe"));
-        assert!(!runs_larp(b"vim\0/x/larp.exe.txt\0"));
-        assert!(!runs_larp(b"leek-launcher\0"));
+        let larp = |line| runs(line, b"larp.exe");
+        assert!(larp(b"Z:\\games\\Larp\\bin\\larp.exe\0run\0"));
+        assert!(larp(b"/usr/bin/wine\0/x/larp.exe"));
+        assert!(!larp(b"vim\0/x/larp.exe.txt\0"));
+        assert!(!larp(b"leek-launcher\0"));
     }
 
     /// Downloads the real latest release (about 135 MB) into `scratch/`.

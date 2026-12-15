@@ -5,8 +5,13 @@ pub mod chrome;
 mod controls;
 mod focus;
 mod glyphs;
+mod graph;
 mod haze;
+mod history;
 mod install;
+mod music;
+mod neon;
+mod notes;
 mod options;
 pub mod pad;
 mod play;
@@ -59,14 +64,16 @@ enum Page {
     Options,
     Controls,
     Install,
+    History,
 }
 
-const PAGES: [(Page, &str, &str); 5] = [
+const PAGES: [(Page, &str, &str); 6] = [
     (Page::Play, "▶", "Play"),
     (Page::Settings, "⚙", "Game Settings"),
     (Page::Options, "⚡", "Launch Options"),
     (Page::Controls, "⌨", "Controls"),
     (Page::Install, "⬇", "Install"),
+    (Page::History, "☰", "Run History"),
 ];
 
 /// What a row changes.
@@ -81,6 +88,8 @@ enum Action {
     CrashLog,
     Install(install::Row),
     Controls(controls::Row),
+    /// A recorded run, by when it started.
+    Run(u64),
 }
 
 struct MenuRow {
@@ -110,10 +119,11 @@ enum PickFor {
 
 /// What background threads send back.
 enum Done {
-    Releases(Result<(Vec<Asset>, Vec<Asset>), String>),
+    Releases(Runtime, Result<(Vec<Asset>, Vec<Asset>), String>),
     Installed(Result<PathBuf, String>),
     Vise(Result<String, String>),
     Picked(PickFor, Option<PathBuf>),
+    Music(Result<Option<PathBuf>, String>),
 }
 
 /// The download in progress.
@@ -143,6 +153,12 @@ pub struct App {
     data_home: PathBuf,
     /// The runtime's folders found on this machine, newest first.
     builds: Vec<PathBuf>,
+    /// The Proton builds found on this machine, newest name first.
+    protons: Vec<PathBuf>,
+    /// Recorded runs, newest first.
+    runs: Vec<launcher::history::Run>,
+    /// The run the others are compared against.
+    pinned: Option<u64>,
     page: Page,
     /// The sidebar entry that has the focus, when the sidebar has it.
     side: Option<usize>,
@@ -153,12 +169,15 @@ pub struct App {
     settings: settings::Settings,
     controls: controls::Controls,
     play: play::Play,
+    music: music::Music,
     install: install::Install,
     updates: updates::Updates,
-    backdrop: egui::TextureHandle,
     haze: haze::Haze,
     logo: egui::TextureHandle,
+    sk_logo: egui::TextureHandle,
     game_logo: egui::TextureHandle,
+    /// The neon line around it.
+    neon: neon::Neon,
     chrome: chrome::Chrome,
     pad: Pad,
     job: Option<Job>,
@@ -193,11 +212,11 @@ impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, paths: Paths, options: Options) -> Self {
         style::install(&cc.egui_ctx);
         let (mut config, problem) = config::load(&paths.config);
-        let linux_env = env::linux_env();
+        let linux_env = config.runtime.linux_env();
         let data_home = options
             .data_dir
             .clone()
-            .unwrap_or_else(|| env::data_home(&linux_env));
+            .unwrap_or_else(|| config.runtime.data_home(&linux_env));
         // someone who already has LARP and the game keeps what they set
         let home = config::home();
         let builds = config.runtime.detect(&home);
@@ -215,6 +234,7 @@ impl App {
             "options" => Page::Options,
             "controls" => Page::Controls,
             "install" => Page::Install,
+            "history" => Page::History,
             _ => Page::Play,
         };
         let (sender, receiver) = mpsc::channel();
@@ -226,6 +246,9 @@ impl App {
             linux_env,
             data_home,
             builds,
+            protons: Vec::new(),
+            runs: Vec::new(),
+            pinned: None,
             page: Page::Play,
             side: None,
             custom: None,
@@ -235,12 +258,14 @@ impl App {
             settings: settings::Settings::default(),
             controls: controls::Controls::default(),
             play: play::Play::default(),
+            music: music::Music::new(),
             install: install::Install::default(),
             updates: updates::Updates::default(),
-            backdrop: style::backdrop(&cc.egui_ctx),
             haze: haze::Haze::new(cc),
             logo: style::logo(&cc.egui_ctx),
+            sk_logo: style::sk_logo(&cc.egui_ctx),
             game_logo: style::game_logo(&cc.egui_ctx),
+            neon: neon::Neon::new(&cc.egui_ctx, style::GAME_LOGO),
             chrome: chrome::Chrome::default(),
             pad: Pad::new(&cc.egui_ctx, options.prompts),
             job: None,
@@ -249,6 +274,7 @@ impl App {
             receiver,
             message,
         };
+        app.runs = launcher::history::load(&app.paths.state);
         app.go(page);
         if !app.config.update_check_off {
             app.check_for_updates();
@@ -268,6 +294,10 @@ impl App {
         if page == Page::Install {
             self.builds = self.config.runtime.detect(&config::home());
             self.fetch_releases(false);
+        }
+        // one may have been added or removed since
+        if page == Page::Options || page == Page::Settings {
+            self.protons = env::installed_protons(&config::home());
         }
     }
 
@@ -310,7 +340,11 @@ impl App {
     fn receive(&mut self) {
         while let Ok(done) = self.receiver.try_recv() {
             match done {
-                Done::Releases(result) => self.install.fetched(result),
+                Done::Releases(runtime, result) => {
+                    if runtime == self.config.runtime {
+                        self.install.fetched(result);
+                    }
+                }
                 Done::Installed(result) => {
                     self.job = None;
                     match result {
@@ -326,6 +360,7 @@ impl App {
                     self.job = None;
                     self.message = result.unwrap_or_else(|error| error);
                 }
+                Done::Music(result) => self.music.fetched(result),
                 Done::Picked(what, path) => {
                     self.dialog_open = false;
                     if let Some(path) = path {
@@ -337,13 +372,20 @@ impl App {
     }
 
     fn rows(&self) -> Vec<MenuRow> {
-        match self.page {
+        let mut rows = match self.page {
             Page::Play => Vec::new(),
             Page::Settings => self.setting_rows(),
             Page::Options => self.option_rows(),
             Page::Controls => self.control_rows(),
             Page::Install => self.install_rows(),
+            Page::History => self.history_rows(),
+        };
+        if self.config.runtime == Runtime::Vodka
+            && matches!(self.page, Page::Settings | Page::Options)
+        {
+            rows.iter_mut().for_each(options::reword_for_vodka);
         }
+        rows
     }
 
     fn apply(&mut self, action: &Action, event: Event) {
@@ -368,6 +410,7 @@ impl App {
             Action::CrashLog => self.toggle_wrapper(true),
             Action::Install(row) => self.change_install(*row, event),
             Action::Controls(row) => self.change_control(*row, event),
+            Action::Run(started) => self.change_run(*started, event),
         }
     }
 
@@ -375,6 +418,7 @@ impl App {
         match self.page {
             Page::Settings => self.settings.tabs(),
             Page::Controls => self.controls.tabs(),
+            Page::History => vec!["Runs".to_owned(), "Graph".to_owned()],
             _ => Vec::new(),
         }
     }
@@ -402,9 +446,16 @@ impl App {
         });
         let pressed = |key| ctx.input_mut(|i| i.consume_key(Modifiers::NONE, key));
         let mut navs = Vec::new();
-        for (n, key) in [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5]
-            .into_iter()
-            .enumerate()
+        for (n, key) in [
+            Key::Num1,
+            Key::Num2,
+            Key::Num3,
+            Key::Num4,
+            Key::Num5,
+            Key::Num6,
+        ]
+        .into_iter()
+        .enumerate()
         {
             if pressed(key) {
                 navs.push(Nav::Page(n));
@@ -489,10 +540,30 @@ impl App {
     }
 
     fn set_runtime(&mut self, runtime: Runtime) {
-        if runtime != self.config.runtime {
-            self.config.runtime = runtime;
-            self.save_config();
+        if runtime == self.config.runtime {
+            return;
         }
+        // a download or the running game belongs to the runtime it began with
+        if self.job.is_some() || self.game_running() {
+            self.message = "Wait for the download or the game to finish first.".to_owned();
+            return;
+        }
+        self.config.runtime = runtime;
+        self.linux_env = runtime.linux_env();
+        self.data_home = self
+            .data_override
+            .clone()
+            .unwrap_or_else(|| runtime.data_home(&self.linux_env));
+        let home = config::home();
+        self.builds = runtime.detect(&home);
+        self.config.adopt(&self.builds, &home, &self.linux_env);
+        self.install = install::Install::default();
+        self.settings = settings::Settings::default();
+        self.controls = controls::Controls::default();
+        self.play = play::Play::default();
+        self.message.clear();
+        self.save_config();
+        self.go(self.page);
     }
 
     /// Moving through the rows, and changing the selected one.
@@ -561,19 +632,30 @@ impl App {
         let area = ui.max_rect();
         painter.rect_filled(area, 0.0, style::PLUM);
         let left = area.left() + 20.0;
-        let size = self.logo.size_vec2();
-        let size = size * ((area.width() - 2.0 * 16.0) / size.x);
-        let at = Rect::from_min_size(pos2(area.left() + 16.0, area.top() + 18.0), size);
         let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-        painter.image(self.logo.id(), at, whole, egui::Color32::WHITE);
-        let mut y = at.bottom() + 34.0;
+        let size = self.logo.size_vec2();
+        let size = size * (196.0 / size.x);
+        // it starts at the very top of the window, so the leek's head stands
+        // out above the frame. The drawn art, not the picture around it, is
+        // centred: it sits 3.5 pixels left of the picture's middle
+        let at = Rect::from_min_size(
+            pos2(
+                area.center().x - size.x * (302.5 / 612.0),
+                area.top() - chrome::HEADROOM,
+            ),
+            size,
+        );
+        let mut over = painter.clone();
+        over.set_clip_rect(ui.ctx().content_rect());
+        over.image(self.logo.id(), at, whole, egui::Color32::WHITE);
+        let mut y = at.bottom() + 16.0;
         chrome::drag_handle(
             ui,
             Rect::from_min_max(area.min, pos2(area.right(), y)),
             "sidebar-drag",
         );
         for (n, (page, icon, label)) in PAGES.into_iter().enumerate() {
-            let rect = Rect::from_min_size(pos2(area.left(), y), vec2(area.width(), 46.0));
+            let rect = Rect::from_min_size(pos2(area.left(), y), vec2(area.width(), 42.0));
             let response = ui.interact(rect, ui.id().with(label), Sense::click());
             let painter = ui.painter();
             let current = self.page == page;
@@ -616,22 +698,31 @@ impl App {
             {
                 self.go(page);
             }
-            y += 48.0;
+            y += 44.0;
         }
         let version = concat!("v", env!("CARGO_PKG_VERSION"), " · GPL-3.0");
-        let about = format!("{SUBTITLE}\n\n{ABOUT}\n{version}");
+        // "own team" wraps together, so no word is left on a line by itself
+        let team = ABOUT.replace("own team", "own\u{a0}team");
+        let about = format!("{SUBTITLE}\n\n{team}\n{version}");
+        // narrower than the sidebar, to leave the corner to the author's mark
         let about = ui
             .painter()
-            .layout(about, style::body(11.0), style::DIM, area.width() - 36.0);
+            .layout(about, style::body(11.0), style::DIM, area.width() - 60.0);
         ui.painter().galley(
             pos2(left, area.bottom() - 14.0 - about.size().y),
             about,
             style::DIM,
         );
-        self.runtime_picker(ui, y + 18.0);
+        // the author's mark, in the corner beside the version
+        let mark = self.sk_logo.size_vec2();
+        let mark = mark * (14.0 / mark.y);
+        let mark = Rect::from_min_size(area.right_bottom() - vec2(18.0, 14.0) - mark, mark);
+        ui.painter()
+            .image(self.sk_logo.id(), mark, whole, style::PINK);
+        self.runtime_picker(ui, y + 12.0);
     }
 
-    /// Which runtime starts the game; the ones to come are listed too.
+    /// Which runtime starts the game.
     fn runtime_picker(&mut self, ui: &mut egui::Ui, mut y: f32) {
         let area = ui.max_rect();
         let left = area.left() + 20.0;
@@ -645,13 +736,12 @@ impl App {
         y += 24.0;
         for runtime in Runtime::ALL {
             let rect = Rect::from_min_size(pos2(area.left(), y), vec2(area.width(), 28.0));
-            let available = runtime.available();
-            let sense = if available {
-                Sense::click()
-            } else {
-                Sense::hover()
-            };
-            let response = ui.interact(rect, ui.id().with(runtime.name()), sense);
+            let mut response = ui.interact(rect, ui.id().with(runtime.name()), Sense::click());
+            if runtime == Runtime::Vodka {
+                response = response.on_hover_text(
+                    "Experimental: Vodka's Linux package is new. It may run worse than LARP, or not start.",
+                );
+            }
             let chosen = runtime == self.config.runtime;
             let focused = self.side.is_some()
                 && self.side
@@ -661,11 +751,10 @@ impl App {
             if focused {
                 style::highlight(ui.painter(), rect);
             }
-            let color = match (chosen, available) {
+            let color = match chosen {
                 _ if focused => style::INK,
-                (true, _) => style::TEXT,
-                (_, true) => style::DIM,
-                _ => style::DIM.gamma_multiply(0.55),
+                true => style::TEXT,
+                false => style::DIM,
             };
             let dot = pos2(left + 6.0, rect.center().y);
             if chosen {
@@ -678,20 +767,15 @@ impl App {
                 ui.painter()
                     .circle_stroke(dot, 4.0, egui::Stroke::new(1.0_f32, color));
             }
-            let label = if available {
-                runtime.name().to_owned()
-            } else {
-                format!("{} · coming soon", runtime.name())
-            };
             ui.painter().text(
                 pos2(left + 20.0, rect.center().y),
                 Align2::LEFT_CENTER,
-                &label,
+                runtime.name(),
                 style::body(14.0),
                 color,
             );
             response.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::WidgetType::RadioButton, available, &label)
+                egui::WidgetInfo::labeled(egui::WidgetType::RadioButton, true, runtime.name())
             });
             if response.clicked() {
                 self.set_runtime(runtime);
@@ -735,6 +819,10 @@ impl App {
             } else if self.page == Page::Play {
                 hint(ui, Prompt::Play, "PLAY");
                 hint(ui, Prompt::Back, "SIDEBAR");
+            } else if self.page == Page::History && self.tab == 1 {
+                // the graph is for the mouse; there is nothing to move through
+                hint(ui, Prompt::Back, "SIDEBAR");
+                hint(ui, Prompt::Tabs, "TAB");
             } else {
                 hint(
                     ui,
@@ -752,7 +840,8 @@ impl App {
                 match binding {
                     Some(true) => hint(ui, Prompt::AddKey, "ADD KEY"),
                     Some(false) => {}
-                    None => hint(ui, Prompt::Change, "CHANGE"),
+                    None if self.page != Page::History => hint(ui, Prompt::Change, "CHANGE"),
+                    None => {}
                 }
                 hint(ui, Prompt::Move, "MOVE");
                 if can_reset {
@@ -835,14 +924,30 @@ impl App {
 
     /// The rows on the left, the selected one's explanation on the right.
     fn menu(&mut self, ui: &mut egui::Ui) {
+        if self.page == Page::History && self.tab == 1 && !self.runs.is_empty() {
+            self.history_graph(ui);
+            return;
+        }
         let rows = self.rows();
         self.selected = self.selected.min(rows.len().saturating_sub(1));
         if rows.is_empty() {
-            ui.label(self.settings.problem().unwrap_or("Nothing here."));
+            let why = match self.page {
+                Page::History => {
+                    "No runs recorded yet. Press Play, and the run is listed here once the game closes."
+                }
+                _ => self.settings.problem().unwrap_or("Nothing here."),
+            };
+            ui.label(why);
             return;
         }
         let full = ui.available_size();
-        let list = (full.x * 0.62).floor();
+        // two runs side by side need the room
+        let share = if self.page == Page::History {
+            0.5
+        } else {
+            0.62
+        };
+        let list = (full.x * share).floor();
         let mut happened = None;
         ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(vec2(list, full.y), Layout::top_down(Align::Min), |ui| {
@@ -889,6 +994,7 @@ impl App {
             ui.add_space(20.0);
             ui.vertical(|ui| match self.page {
                 Page::Controls => self.controls_detail(ui, &rows[self.selected]),
+                Page::History => self.history_detail(ui),
                 _ => detail(ui, &rows[self.selected]),
             });
         });
@@ -931,6 +1037,11 @@ fn detail(ui: &mut egui::Ui, row: &MenuRow) {
 }
 
 impl eframe::App for App {
+    /// Nothing behind the panels: the strip above the frame is see-through.
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0; 4]
+    }
+
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         chrome::release_after_grab(ctx, raw_input);
         self.capture_input(raw_input);
@@ -940,10 +1051,17 @@ impl eframe::App for App {
         self.receive();
         self.poll_updates();
         self.watch();
+        self.update_music();
         self.settings.refresh(&self.data_home);
         self.input(ctx);
         self.watch_controls(ctx);
 
+        // the frame starts below this; only the leek reaches into it
+        egui::TopBottomPanel::top("headroom")
+            .exact_height(chrome::HEADROOM)
+            .show_separator_line(false)
+            .frame(Frame::NONE)
+            .show(ctx, |_| {});
         egui::SidePanel::left("pages")
             .exact_width(236.0)
             .resizable(false)
@@ -952,12 +1070,8 @@ impl eframe::App for App {
             .show(ctx, |ui| self.sidebar(ui));
         let sky = ctx.available_rect();
         let animating = haze::Haze::animating(ctx);
-        self.haze.paint(
-            &ctx.layer_painter(egui::LayerId::background()),
-            sky,
-            &self.backdrop,
-            animating,
-        );
+        let painter = ctx.layer_painter(egui::LayerId::background());
+        self.haze.paint(&painter, sky, animating);
         egui::TopBottomPanel::bottom("hints")
             .show_separator_line(false)
             .frame(Frame::NONE.inner_margin(Margin::symmetric(24, 12)))
@@ -970,13 +1084,19 @@ impl eframe::App for App {
                 bottom: 0,
             }))
             .show(ctx, |ui| {
-                let top = ui.max_rect().with_min_y(0.0).with_max_y(chrome::BAR);
+                let top = ui
+                    .max_rect()
+                    .with_min_y(chrome::HEADROOM)
+                    .with_max_y(chrome::HEADROOM + chrome::BAR);
                 // the buttons sit at the right end of this strip
                 chrome::drag_handle(ui, top, "bar-drag");
                 if self.page == Page::Play {
                     self.front(ui);
                 } else {
                     self.header(ui);
+                    if self.page == Page::History {
+                        self.history_summary(ui);
+                    }
                     self.menu(ui);
                 }
             });
@@ -999,6 +1119,12 @@ impl eframe::App for App {
         let mut wait = if self.job.is_some() { 100 } else { 1000 };
         if animating {
             wait = wait.min(haze::Haze::frame_time().as_millis() as u64);
+        }
+        // The logo's neon keeps orbiting when another window has the focus, at
+        // half the pace. Nothing tells us whether the window can be seen.
+        let (minimized, focused) = ctx.input(|i| (i.viewport().minimized == Some(true), i.focused));
+        if self.page == Page::Play && !minimized && !self.game_running() {
+            wait = wait.min(if focused { 16 } else { 33 });
         }
         if self.pad.holding() {
             wait = wait.min(30);

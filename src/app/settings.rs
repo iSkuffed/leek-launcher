@@ -87,6 +87,16 @@ impl Settings {
             .iter()
             .any(|item| item.env.as_deref() == Some(var))
     }
+
+    /// What `settings.ini` sets for `var`, unless it leaves it to the game.
+    pub(super) fn value(&self, var: &str) -> Option<&str> {
+        self.doc
+            .items
+            .iter()
+            .find(|item| item.env.as_deref() == Some(var))
+            .map(|item| item.value.as_str())
+            .filter(|value| !value.eq_ignore_ascii_case("default"))
+    }
 }
 
 fn parse_game_values(xml: &str) -> HashMap<String, String> {
@@ -282,6 +292,14 @@ fn dead_game_setting(key: &str) -> bool {
     )
 }
 
+/// What is about playing rather than about the picture.
+fn general_setting(key: &str) -> bool {
+    matches!(
+        key,
+        "language" | "hud_placement" | "hud_scale" | "first_person"
+    )
+}
+
 fn video_group(item: &Item) -> Option<&'static str> {
     if item.section == "untested" {
         return Some("Untested");
@@ -303,6 +321,7 @@ fn video_group(item: &Item) -> Option<&'static str> {
         | "motion_blur_scale" => Some("Picture"),
         "hud_placement" | "hud_scale" => Some("HUD"),
         "language" => Some("Language"),
+        "first_person" => Some("Camera"),
         key if key.starts_with("texture_")
             || matches!(
                 key,
@@ -328,9 +347,10 @@ fn video_group_order(group: Option<&str>) -> usize {
         Some("Latency") => 3,
         Some("Picture") => 4,
         Some("HUD") => 5,
-        Some("Textures / Memory") => 6,
-        Some("Graphics Cache") => 7,
-        Some("Untested") => 8,
+        Some("Camera") => 6,
+        Some("Textures / Memory") => 7,
+        Some("Graphics Cache") => 8,
+        Some("Untested") => 9,
         _ => 0,
     }
 }
@@ -564,9 +584,16 @@ impl App {
         self.all_setting_rows()
             .into_iter()
             .filter(|row| {
+                let key = match &row.action {
+                    Action::Setting(key) => key.as_str(),
+                    _ => "",
+                };
                 match self.tab == 0 {
-                    true => matches!(&row.action, Action::Setting(key) if key == "language"),
-                    false => !matches!(&row.action, Action::Setting(key) if matches!(key.as_str(), "language" | "keep_graphics_pipelines" | "preload_threads")),
+                    true => general_setting(key),
+                    false => {
+                        !general_setting(key)
+                            && !matches!(key, "keep_graphics_pipelines" | "preload_threads")
+                    }
                 }
             })
             .collect()
@@ -589,7 +616,7 @@ impl App {
                     item.env
                         .as_deref()
                         .and_then(|var| {
-                            env::effective(var, &overrides, &self.linux_env, &self.data_home)
+                            env::effective(var, &overrides, &self.linux_env, &self.data_home, self.config.runtime)
                                 .map(|(value, _)| value)
                         })
                         .or_else(|| {
@@ -621,7 +648,7 @@ impl App {
             })
             .map(|item| {
                 let effective = item.env.as_ref().and_then(|var| {
-                    Some((var, env::effective(var, &overrides, &self.linux_env, &self.data_home)?))
+                    Some((var, env::effective(var, &overrides, &self.linux_env, &self.data_home, self.config.runtime)?))
                 });
                 let env_value = effective.as_ref().map(|(_, (value, _))| {
                     setting_value_from_env(&item.key, value).map_or(value.as_str(), |mapped| mapped)
@@ -801,7 +828,7 @@ impl App {
         let effective_value = item_env.as_deref().and_then(|var| {
             let mut overrides = self.config.entry().launch.clone();
             overrides.extend(self.config.entry().custom.clone());
-            env::effective(var, &overrides, &self.linux_env, &self.data_home)
+            env::effective(var, &overrides, &self.linux_env, &self.data_home, self.config.runtime)
                 .map(|(value, _)| setting_value_from_env(key, &value).map_or(value, str::to_owned))
         });
         let current_value = effective_value.or_else(|| {

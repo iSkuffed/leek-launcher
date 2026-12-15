@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.iSkuffed.LeekLauncher</id>
+  <name>Leek Launcher</name>
+  <summary>Unofficial GTA VI PC launcher</summary>
+  <developer id="io.github.iskuffed">
+    <name>iSkuffed</name>
+  </developer>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <description>
+    <p>A Linux launcher for LarpCity / LARP, so that nobody has to edit settings files to play. It is not affiliated with Rockstar or any runtime project.</p>
+    <p>It needs your own copy of the game. It downloads no game files and changes none. LARP also needs Proton and umu-launcher.</p>
+  </description>
+  <launchable type="desktop-id">io.github.iSkuffed.LeekLauncher.desktop</launchable>
+  <url type="homepage">https://github.com/iSkuffed/leek-launcher</url>
+  <url type="bugtracker">https://github.com/iSkuffed/leek-launcher/issues</url>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-14"/>
+  </releases>
+</component>

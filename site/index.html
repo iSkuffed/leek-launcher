@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Leek Launcher: An Unofficial GTA VI PC Launcher For Linux</title>
+<meta name="description" content="An unofficial GTA VI PC launcher for Linux with game-style menus, so nobody has to edit .txt or .ini files to play. Downloads are coming.">
+<meta name="theme-color" content="#22102a">
+<meta property="og:title" content="Leek Launcher">
+<meta property="og:description" content="An unofficial GTA VI PC launcher for Linux with game-style menus.">
+<meta property="og:image" content="https://iskuffed.github.io/leek-launcher/img/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="img/icon.png">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+
+<header class="hero">
+  <nav aria-label="Sections">
+    <a href="#screens">Look Around</a>
+    <a href="#features">What It Does</a>
+    <a href="#runtimes">Runtimes</a>
+    <a href="#downloads">Downloads</a>
+  </nav>
+  <div class="wrap pitch">
+    <img class="logo" src="img/logo.webp" width="612" height="278" alt="Leek Launcher">
+    <h1>Change Your Game Settings From A Game Menu</h1>
+    <p class="lede">Leek Launcher is an unofficial GTA VI PC launcher for Linux. It sets up the runtime, changes its settings and starts the game, so nobody has to edit a .txt or .ini file to play.</p>
+    <div class="actions">
+      <a class="button" href="#screens">Look Around</a>
+      <span class="button soon">Downloads Are Coming</span>
+    </div>
+    <p class="fine">Not affiliated with Rockstar Games or any runtime project. No game files included.</p>
+  </div>
+</header>
+
+<main>
+<section id="screens" class="wrap" aria-labelledby="screens-title">
+  <h2 id="screens-title">Look Around</h2>
+  <p class="intro">Pick a page with these tabs<span class="wide">, or click the menu inside the picture</span>.<span class="narrow"> Tap the picture to see the whole window.</span></p>
+
+  <div class="app">
+    <input type="radio" name="page" id="p-settings" checked>
+    <input type="radio" name="page" id="p-options">
+    <input type="radio" name="page" id="p-controls">
+    <input type="radio" name="page" id="p-install">
+
+    <div class="tabs">
+      <label for="p-settings">Game Settings</label>
+      <label for="p-options">Launch Options</label>
+      <label for="p-controls">Controls</label>
+      <label for="p-install">Install</label>
+    </div>
+
+    <div class="window">
+      <figure class="settings">
+        <a href="shots/settings.webp">
+          <picture>
+            <source media="(max-width: 700px)" srcset="shots/settings-phone.webp" width="964" height="1104">
+            <img src="shots/settings.webp" width="1600" height="1018" alt="Game Settings, Video tab: frame generation, NVIDIA Reflex, exposure, gamma, motion blur and texture detail, each with an explanation beside the list">
+          </picture>
+        </a>
+        <figcaption>Game Settings: picture and performance settings, each with an explanation beside it.</figcaption>
+      </figure>
+      <figure class="options">
+        <a href="shots/options.webp">
+          <picture>
+            <source media="(max-width: 700px)" srcset="shots/options-phone.webp" width="964" height="1104">
+            <img src="shots/options.webp" width="1600" height="1018" loading="lazy" alt="Launch Options: GameMode, keeping the screen awake, the Proton version, shader compile threads and troubleshooting switches">
+          </picture>
+        </a>
+        <figcaption>Launch Options: how the game is started, including the Proton version (Proton is Valve's tool for running Windows programs on Linux).</figcaption>
+      </figure>
+      <figure class="controls">
+        <a href="shots/controls.webp">
+          <picture>
+            <source media="(max-width: 700px)" srcset="shots/controls-phone.webp" width="964" height="1104">
+            <img src="shots/controls.webp" width="1600" height="1018" loading="lazy" alt="Controls, Movement tab: each action listed with the keys bound to it">
+          </picture>
+        </a>
+        <figcaption>Controls: keyboard and mouse bindings, shown as key caps.</figcaption>
+      </figure>
+      <figure class="install">
+        <a href="shots/install.webp">
+          <picture>
+            <source media="(max-width: 700px)" srcset="shots/install-phone.webp" width="964" height="1104">
+            <img src="shots/install.webp" width="1600" height="1018" loading="lazy" alt="Install: rows for the LARP folder, the game, the release channel, downloading LARP, first-time setup, VISE and launcher updates">
+          </picture>
+        </a>
+        <figcaption>Install: choose your runtime folder and your own copy of the game, or download the runtime.</figcaption>
+      </figure>
+      <!-- the app's own sidebar, clickable; the tabs above do the same for keyboards -->
+      <div class="hotspots" aria-hidden="true">
+        <label for="p-settings" title="Show Game Settings"></label>
+        <label for="p-options" title="Show Launch Options"></label>
+        <label for="p-controls" title="Show Controls"></label>
+        <label for="p-install" title="Show Install"></label>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="features" class="wrap" aria-labelledby="features-title">
+  <h2 id="features-title">What It Does</h2>
+  <dl class="rows">
+    <div><dt>Install</dt><dd>Uses a LARP folder you already have, or downloads a LARP release and checks that the file arrived intact. Runs LARP's first-time setup.</dd></div>
+    <div><dt>Script Extender</dt><dd>Installs, updates and switches off <a href="https://github.com/letilav0/VISE">VISE</a>, an add-on by letilav0 that lets mods run scripts.</dd></div>
+    <div><dt>Game Settings</dt><dd>Built from LARP's own settings file, explanations included. A change rewrites only that one value.</dd></div>
+    <div><dt>Launch Options</dt><dd>GameMode (a Linux tool that favours the running game), the Proton version, your own launch options and a crash log.</dd></div>
+    <div><dt>Controls</dt><dd>Rebind the keyboard and mouse without opening a file.</dd></div>
+    <div><dt>Play</dt><dd>Starts the game, keeps a log of what it printed, and shows the notes of LARP's newest release.</dd></div>
+    <div><dt>Run History</dt><dd>Every run's length, result, frame rates and settings. Compare any two side by side, with a graph of the frame rates.</dd></div>
+  </dl>
+</section>
+
+<section id="runtimes" class="wrap" aria-labelledby="runtimes-title">
+  <h2 id="runtimes-title">Runtimes</h2>
+  <p class="intro">A runtime is the separate program that actually runs the game on a PC. Each one is made by its own team, not by Leek Launcher.</p>
+  <ul class="runtimes">
+    <li><span class="dot on" aria-hidden="true"></span><strong>LARP</strong><span>Supported. Made by the LARP Team.</span></li>
+    <li><span class="dot" aria-hidden="true"></span><strong>Vodka</strong><span>Coming soon. You cannot use it in the launcher yet.</span></li>
+  </ul>
+</section>
+
+<section id="downloads" class="wrap" aria-labelledby="downloads-title">
+  <h2 id="downloads-title">Downloads</h2>
+  <p class="intro">Downloads are coming. There is nothing to download yet; the first release will be linked here.</p>
+  <span class="button soon">Downloads Are Coming</span>
+  <h3>What You Will Need</h3>
+  <ul class="needs">
+    <li>A Linux computer.</li>
+    <li>Your own copy of the game. Leek Launcher does not provide one.</li>
+    <li>Proton, Valve's tool for running Windows programs on Linux.</li>
+    <li>umu-launcher, which runs Proton outside Steam.</li>
+  </ul>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>Leek Launcher is unofficial. It is not affiliated with, or endorsed by, Rockstar Games, Take-Two Interactive or any runtime project. Grand Theft Auto and GTA are trademarks of Take-Two Interactive. It ships no game files, and each runtime is made by its own team.</p>
+    <p>Free software under the GNU General Public License, version 3 or later. Headings are set in Bebas Neue (<a href="fonts/BebasNeue-OFL.txt">SIL Open Font License</a>).</p>
+    <p>Made by <a href="https://github.com/iSkuffed">iSkuffed</a>.</p>
+    <p>This page counts visits with <a href="https://www.goatcounter.com/">GoatCounter</a>: no cookies, no personal data. The app sends no statistics about you.</p>
+  </div>
+</footer>
+
+<script data-goatcounter="https://skuffedaf.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script>
+</body>
+</html>

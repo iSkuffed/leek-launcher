@@ -14,10 +14,7 @@ pub enum Item {
 
 pub fn items() -> Vec<Item> {
     let pages = PAGES.iter().map(|p| Item::Page(p.0));
-    let runtimes = Runtime::ALL
-        .into_iter()
-        .filter(|r| r.available())
-        .map(Item::Runtime);
+    let runtimes = Runtime::ALL.into_iter().map(Item::Runtime);
     pages.chain(runtimes).collect()
 }
 
@@ -66,9 +63,10 @@ mod tests {
     #[test]
     fn the_sidebar_lists_pages_then_choosable_runtimes() {
         let items = items();
-        assert_eq!(items.len(), PAGES.len() + 1);
+        assert_eq!(items.len(), PAGES.len() + 2);
         assert_eq!(items[0], Item::Page(Page::Play));
         assert_eq!(items[PAGES.len()], Item::Runtime(Runtime::Larp));
+        assert_eq!(items[PAGES.len() + 1], Item::Runtime(Runtime::Vodka));
     }
 
     #[test]

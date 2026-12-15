@@ -1,0 +1,174 @@
+//! Everything that is Vodka's. Vodka is a fork of LARP: it reads the same
+//! `settings.ini` and `LARP_*` variables, and has its own package and scripts.
+//!
+//! What it keeps (saves, settings, Proton prefix, caches) goes in a folder of
+//! the launcher's own, so a Vodka the player set up by hand is never written to.
+
+use crate::{
+    config::{Entry, home, xdg},
+    game, host,
+    net::{self, Asset},
+    runtime::{self, Plan, Vars, larp, larp::env},
+};
+use anyhow::{Context as _, Result, bail};
+use std::{
+    path::{Path, PathBuf},
+    process::{Child, Command},
+};
+
+pub const REPO: &str = "skuza-oss/vodka";
+const PACKAGE: &str = "vodka-linux-x86_64.tar.gz";
+
+/// Launch options that Vodka does not read.
+pub const UNUSED: [&str; 3] = [
+    "LARP_PIPELINE_BLOBS",
+    "LARP_LINUX_GPU",
+    "LARP_LINUX_INHIBIT_IDLE",
+];
+
+pub fn is_dir(dir: &Path) -> bool {
+    dir.join("vodka.exe").is_file() && dir.join("linux/run.sh").is_file()
+}
+
+pub fn releases() -> Result<Vec<Asset>> {
+    net::releases(REPO, |name| name == PACKAGE)
+}
+
+pub fn install(asset: &Asset, root: &Path, progress: &mut dyn FnMut(u64)) -> Result<PathBuf> {
+    runtime::install_into(asset, root, progress, is_dir, |archive, to| {
+        std::fs::create_dir_all(to)?;
+        let status = Command::new("tar")
+            .arg("-xzf")
+            .arg(archive)
+            .arg("-C")
+            .arg(to)
+            .status()
+            .context("running tar")?;
+        if !status.success() {
+            bail!("tar could not unpack {}", archive.display());
+        }
+        Ok(())
+    })
+}
+
+/// Where the launcher keeps Vodka's own files; `data/<title>/settings.ini` is under it.
+pub fn data_home() -> PathBuf {
+    xdg("XDG_DATA_HOME", ".local/share").join("leek-launcher/vodka-data")
+}
+
+/// The variables to start Vodka's scripts with, its files kept under `own`.
+/// Vodka's package has no DLSS or FSR files: they are only read from the first
+/// of `larp_dirs` that has them.
+fn environment(
+    dir: &Path,
+    entry: &Entry,
+    own: &Path,
+    larp_dirs: &[PathBuf],
+) -> Vec<(String, String)> {
+    let mut vars: Vec<(String, String)> = [
+        ("LARP_LINUX_DATA", "data"),
+        ("LARP_LINUX_CACHE", "cache"),
+        ("WINEPREFIX", "proton"),
+    ]
+    .map(|(name, folder)| (name.to_owned(), own.join(folder).display().to_string()))
+    .into();
+    for (name, folder) in [("LARP_DLSS_PATH", "dlss"), ("LARP_FSR_PATH", "fsr")] {
+        if !dir.join(folder).is_dir()
+            && let Some(theirs) = larp_dirs
+                .iter()
+                .map(|d| d.join(folder))
+                .find(|d| has_dll(d))
+        {
+            vars.push((name.to_owned(), theirs.display().to_string()));
+        }
+    }
+    let mut launch = entry.launch.clone();
+    launch.retain(|name, _| !UNUSED.contains(&name.as_str()));
+    // the player's own variables come last, so they win
+    vars.extend(env::launch_env(&launch, &entry.custom, &Vars::new(), false, None).env);
+    vars
+}
+
+fn has_dll(folder: &Path) -> bool {
+    std::fs::read_dir(folder).is_ok_and(|files| {
+        files
+            .flatten()
+            .any(|f| f.path().extension().is_some_and(|e| e == "dll"))
+    })
+}
+
+/// Where LARP keeps DLSS and FSR files: its data folder, then each build's `bin`.
+fn larp_dirs() -> Vec<PathBuf> {
+    let mut dirs = vec![env::data_home(&env::linux_env())];
+    dirs.extend(larp::detect(&home()).into_iter().map(|d| d.join("bin")));
+    dirs
+}
+
+pub fn plan<'a>(dir: &Path, game_exe: &'a Path, entry: &Entry, data: Option<&Path>) -> Plan<'a> {
+    let own = data.map_or_else(data_home, Path::to_owned);
+    Plan {
+        script: dir.join("linux/run.sh"),
+        args: vec![game_exe],
+        env: environment(dir, entry, &own, &larp_dirs()),
+        overlay: Vars::new(),
+        gamemode: !entry.no_gamemode && game::on_path("gamemoderun"),
+        // Vodka logs to stderr: it stays in play.log, where Run History reads it
+        crash_log: None,
+    }
+}
+
+/// Microsoft's shader compiler, which the package may not ship.
+pub fn has_compiler(dir: &Path) -> bool {
+    dir.join("d3dcompiler_47.dll").is_file()
+}
+
+/// Puts the compiler beside `vodka.exe`; Proton makes the prefix on first start.
+pub fn setup(dir: &Path, entry: &Entry, data: Option<&Path>, log: &Path) -> Result<Child> {
+    let own = data.map_or_else(data_home, Path::to_owned);
+    let env = environment(dir, entry, &own, &larp_dirs());
+    let script = dir.join("linux/setup.sh");
+    game::spawn(
+        &script,
+        &[Path::new("--install-compiler")],
+        &env,
+        log,
+        false,
+        None,
+    )
+}
+
+pub fn running() -> bool {
+    host::any_process(|line| larp::runs(line, b"vodka.exe"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn everything_vodka_writes_is_in_the_launchers_folder() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("scratch/test-vodka");
+        let larp = dir.join("larp-home");
+        std::fs::create_dir_all(larp.join("dlss")).unwrap();
+        std::fs::write(larp.join("dlss/nvngx_dlss.dll"), "").unwrap();
+        // an empty folder is passed over
+        std::fs::create_dir_all(larp.join("fsr")).unwrap();
+        let mut entry = Entry::default();
+        entry.launch.insert("LARP_REFLEX".into(), "on".into());
+        entry.launch.insert("LARP_LINUX_GPU".into(), "amd".into());
+        let env: Vars = environment(&dir, &entry, Path::new("/own"), std::slice::from_ref(&larp))
+            .into_iter()
+            .collect();
+        assert_eq!(env["LARP_LINUX_DATA"], "/own/data");
+        assert_eq!(env["LARP_LINUX_CACHE"], "/own/cache");
+        assert_eq!(env["WINEPREFIX"], "/own/proton");
+        assert_eq!(
+            env["LARP_DLSS_PATH"],
+            larp.join("dlss").display().to_string()
+        );
+        assert!(!env.contains_key("LARP_FSR_PATH"));
+        assert_eq!(env["LARP_REFLEX"], "on");
+        assert!(!env.contains_key("LARP_LINUX_GPU"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

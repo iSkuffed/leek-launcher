@@ -15,6 +15,8 @@ pub struct Config {
     /// The game is the same whatever runs it.
     pub game_exe: Option<PathBuf>,
     pub update_check_off: bool,
+    /// On when the release provides a music source, unless changed in Play.
+    pub launcher_music: Option<bool>,
     /// Last, as TOML writes tables after plain keys.
     pub runtimes: BTreeMap<Runtime, Entry>,
 }
@@ -112,12 +114,7 @@ pub fn load(dir: &Path) -> (Config, Option<String>) {
         return (Config::default(), None);
     };
     match toml::from_str::<Config>(&text) {
-        Ok(mut config) => {
-            if !config.runtime.available() {
-                config.runtime = Runtime::default();
-            }
-            (config, None)
-        }
+        Ok(config) => (config, None),
         Err(error) => {
             let aside = dir.join("config.toml.bad");
             let _ = std::fs::rename(&path, &aside);
@@ -156,14 +153,12 @@ mod tests {
         save(&dir, &config).unwrap();
         let (read, problem) = load(&dir);
         assert_eq!(problem, None);
-        // Vodka is not there yet, so LARP is picked
-        assert_eq!(read.runtime, Runtime::Larp);
-        assert_eq!(read.entry().dir.as_deref(), Some(Path::new("/larp")));
-        assert_eq!(read.entry().launch["LARP_REFLEX"], "on");
-        assert_eq!(
-            read.runtimes[&Runtime::Vodka].dir.as_deref(),
-            Some(Path::new("/vodka"))
-        );
+        assert_eq!(read.runtime, Runtime::Vodka);
+        assert_eq!(read.entry().dir.as_deref(), Some(Path::new("/vodka")));
+        assert!(read.entry().launch.is_empty());
+        let larp = &read.runtimes[&Runtime::Larp];
+        assert_eq!(larp.dir.as_deref(), Some(Path::new("/larp")));
+        assert_eq!(larp.launch["LARP_REFLEX"], "on");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

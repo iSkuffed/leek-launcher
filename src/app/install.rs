@@ -4,7 +4,11 @@ use super::{Action, App, Done, Job, MenuRow, PickFor, short};
 use crate::style::{Control, Event};
 use launcher::{
     net::Asset,
-    runtime::{larp::vise, pick},
+    runtime::{
+        Runtime,
+        larp::{self, vise},
+        pick, vodka,
+    },
     update,
 };
 use std::{
@@ -57,6 +61,19 @@ impl Install {
         }
     }
 
+    /// The newest release, pre-release or not, or why there is none to show.
+    pub(super) fn newest(&self) -> Result<&Asset, String> {
+        match self {
+            Install::Known { larp, .. } => larp.first(),
+            _ => None,
+        }
+        .ok_or_else(|| self.state())
+    }
+
+    pub(super) fn failed(&self) -> bool {
+        matches!(self, Install::Failed(_))
+    }
+
     pub(super) fn vise(&self) -> Option<&Asset> {
         match self {
             Install::Known { vise, .. } => pick(vise, false),
@@ -86,10 +103,14 @@ impl App {
         self.install = Install::Asking;
         let runtime = self.config.runtime;
         self.background(move || {
-            let lists = runtime
-                .releases()
-                .and_then(|own| Ok((own, vise::releases()?)));
-            Done::Releases(lists.map_err(|e| format!("{e:#}")))
+            let lists = runtime.releases().and_then(|own| {
+                let vise = match runtime {
+                    Runtime::Larp => vise::releases()?,
+                    Runtime::Vodka => Vec::new(),
+                };
+                Ok((own, vise))
+            });
+            Done::Releases(runtime, lists.map_err(|e| format!("{e:#}")))
         });
     }
 
@@ -99,7 +120,11 @@ impl App {
         chosen.unwrap_or_else(|| self.paths.share.join(runtime))
     }
 
+    /// Where VISE goes, so only LARP has one.
     fn larp_bin(&self) -> Option<PathBuf> {
+        if self.config.runtime != Runtime::Larp {
+            return None;
+        }
         let dir = self.config.entry().dir.as_ref()?;
         self.config.runtime.is_dir(dir).then(|| dir.join("bin"))
     }
@@ -190,9 +215,23 @@ impl App {
             action: action.to_owned(),
         };
 
+        let vodka = self.config.runtime == Runtime::Vodka;
+        let name = self.config.runtime.name();
+        let holds = if vodka {
+            "vodka.exe and linux/run.sh"
+        } else {
+            "bin/larp.exe and linux/run.sh"
+        };
+        let has_dir = self
+            .config
+            .entry()
+            .dir
+            .as_deref()
+            .is_some_and(|d| self.config.runtime.is_dir(d));
+
         let mut larp = row(
             Row::RuntimeDir,
-            "LARP folder",
+            &format!("{name} folder"),
             button(
                 self.config
                     .entry()
@@ -201,12 +240,11 @@ impl App {
                     .map_or("Not Set".to_owned(), short),
                 "CHOOSE",
             ),
-            "Already have LARP? Choose the folder that holds bin/larp.exe and linux/run.sh. Otherwise download it below.",
+            &format!("Already have {name}? Choose the folder that holds {holds}. Otherwise download it below."),
         );
-        if self.config.entry().dir.is_some() && self.larp_bin().is_none() {
+        if self.config.entry().dir.is_some() && !has_dir {
             larp.flag = true;
-            larp.warning =
-                Some("That folder no longer holds bin/larp.exe and linux/run.sh.".to_owned());
+            larp.warning = Some(format!("That folder no longer holds {holds}."));
         }
 
         let build = self.build_row(&row);
@@ -239,7 +277,7 @@ impl App {
             Row::Channel,
             "Release channel",
             Control::Pick(format!("{channel} ({version})")),
-            "Latest is LARP's stable release. Pre-release is the newest test build: newer fixes, less tested.",
+            &format!("Latest is {name}'s stable release. Pre-release is the newest test build: newer fixes, less tested."),
         );
 
         let folder = row(
@@ -256,33 +294,54 @@ impl App {
         };
         let mut download = row(
             Row::Download,
-            "Download LARP",
+            &format!("Download {name}"),
             download,
-            "Fetches the Linux package from github.com/larpcity/larp, checks it against GitHub's SHA-256 and unpacks it.",
+            &format!(
+                "Fetches the Linux package from github.com/{}, checks it against GitHub's SHA-256 and unpacks it.",
+                if vodka { vodka::REPO } else { larp::REPO }
+            ),
         );
         if let Install::Failed(error) = &self.install {
             download.flag = true;
             download.warning = Some(error.clone());
         }
 
-        let prefix_ready = self.data_home.join("pfx/pfx/system.reg").exists();
+        let ready = if vodka {
+            self.config
+                .entry()
+                .dir
+                .as_deref()
+                .is_some_and(vodka::has_compiler)
+        } else {
+            self.data_home.join("pfx/pfx/system.reg").exists()
+        };
         let mut setup = row(
             Row::Setup,
             "First-time setup",
             button(
-                if prefix_ready {
+                if ready {
                     "Done Once".to_owned()
                 } else {
                     "Needed".to_owned()
                 },
                 "RUN",
             ),
-            "Runs LARP's linux/setup.sh: it makes the Proton prefix, installs Microsoft's d3dcompiler and links the DLSS files. Needed once on a new PC; safe to run again. You need Proton and umu-launcher installed.",
+            if vodka {
+                "Runs Vodka's linux/setup.sh, which downloads Microsoft's shader compiler into the Vodka folder. Needed once per download. You also need Proton and umu-launcher installed."
+            } else {
+                "Runs LARP's linux/setup.sh: it makes the Proton prefix, installs Microsoft's d3dcompiler and links the DLSS files. Needed once on a new PC; safe to run again. You need Proton and umu-launcher installed."
+            },
         );
-        if !prefix_ready {
+        if !ready {
             setup.flag = true;
-            setup.warning =
-                Some("No Proton prefix yet. Run this before the first launch.".to_owned());
+            setup.warning = Some(
+                if vodka {
+                    "No shader compiler yet. Run this before the first launch."
+                } else {
+                    "No Proton prefix yet. Run this before the first launch."
+                }
+                .to_owned(),
+            );
         }
 
         let vise_control = match (self.vise_button(), self.vise_state()) {
@@ -307,7 +366,10 @@ impl App {
 
         let mut rows = vec![larp];
         rows.extend(build);
-        rows.extend([game, channel, folder, download, setup, vise_row]);
+        rows.extend([game, channel, folder, download, setup]);
+        if !vodka {
+            rows.push(vise_row);
+        }
         if let Some(vise::State::Installed { enabled, .. }) = self.vise_state() {
             rows.push(row(
                 Row::ViseSwitch,
@@ -367,9 +429,9 @@ impl App {
         };
         let mut build = row(
             Row::Build,
-            "LARP build",
+            &format!("{} build", self.config.runtime.name()),
             Control::Pick(text),
-            "Several LARP folders were found on this machine, the newest first. Switching changes which one Play starts; your game settings and launch options belong to LARP's data folder, not to a build, and stay as they are.",
+            "Several folders of it were found on this machine, the newest first. Switching changes which one Play starts; your game settings and launch options are kept apart from the builds, and stay as they are.",
         );
         build.footnote = self
             .builds

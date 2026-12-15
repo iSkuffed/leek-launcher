@@ -5,6 +5,7 @@ use super::{Action, App, MenuRow, chrome, pad::Nav};
 use crate::style::{self, Control, Event};
 use eframe::egui::{self, Align, Key, Layout, PointerButton, RichText};
 use launcher::runtime::{
+    Runtime,
     Vars,
     larp::{
         controls::{self, BINDINGS, Doc, Edit, GROUPS, Opt, Profile},
@@ -171,7 +172,10 @@ impl App {
     fn control_env(&self) -> impl Fn(&str) -> Option<String> + use<> {
         let vars = self.control_vars();
         let (linux_env, data_home) = (self.linux_env.clone(), self.data_home.clone());
-        move |var| env::effective(var, &vars, &linux_env, &data_home).map(|(value, _)| value)
+        let runtime = self.config.runtime;
+        move |var| {
+            env::effective(var, &vars, &linux_env, &data_home, runtime).map(|(value, _)| value)
+        }
     }
 
     /// Reads the file anew: the game's own menu writes it too.
@@ -179,6 +183,10 @@ impl App {
         let env = self.control_env();
         let state = &mut self.controls;
         state.looked = Some(Instant::now());
+        if self.config.runtime == Runtime::Vodka {
+            state.problem = Some("Vodka keeps its key bindings in its own file, bindings.ini, which this page cannot change yet.".to_owned());
+            return;
+        }
         let Some(build) = self.config.entry().dir.as_ref() else {
             state.problem = Some("Set up LARP on the Install page first.".to_owned());
             return;

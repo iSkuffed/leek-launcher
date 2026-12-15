@@ -17,6 +17,10 @@ pub struct Asset {
     pub url: String,
     pub size: u64,
     pub sha256: String,
+    /// The release's notes (Markdown), its publishing time and its web page.
+    pub notes: String,
+    pub published: String,
+    pub page: String,
 }
 
 pub fn agent() -> ureq::Agent {
@@ -52,6 +56,9 @@ pub fn parse_releases(json: &str, wanted: fn(&str) -> bool) -> Result<Vec<Asset>
         prerelease: bool,
         draft: bool,
         assets: Vec<File>,
+        body: Option<String>,
+        published_at: Option<String>,
+        html_url: Option<String>,
     }
     #[derive(serde::Deserialize)]
     struct File {
@@ -78,6 +85,9 @@ pub fn parse_releases(json: &str, wanted: fn(&str) -> bool) -> Result<Vec<Asset>
                 name: file.name,
                 url: file.browser_download_url,
                 size: file.size,
+                notes: r.body.unwrap_or_default(),
+                published: r.published_at.unwrap_or_default(),
+                page: r.html_url.unwrap_or_default(),
             })
         })
         .collect())

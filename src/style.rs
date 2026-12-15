@@ -22,7 +22,10 @@ pub const ROW_HEIGHT: f32 = 40.0;
 
 /// Names written as acronyms (or in their own case) on screen. Only what is
 /// shown changes; LARP's files and `config.toml` keep the spelling LARP reads.
-const ACRONYMS: [(&str, &str); 25] = [
+const ACRONYMS: [(&str, &str); 28] = [
+    ("gb", "GB"),
+    ("mb", "MB"),
+    ("hud", "HUD"),
     ("dlss", "DLSS"),
     ("nvidia", "NVIDIA"),
     ("amd", "AMD"),
@@ -99,7 +102,8 @@ pub fn title_case(text: &str) -> String {
             }
         }
         out.push_str(rest);
-        next_word = !rest.is_empty() && rest.chars().last().is_some_and(|c| !c.is_alphanumeric());
+        // the "s" of "title's" is not a new word
+        next_word = !rest.is_empty() && !(matches!(rest, "'" | "’") && !word.is_empty());
     }
     out
 }
@@ -200,20 +204,28 @@ pub fn logo(ctx: &egui::Context) -> TextureHandle {
     logo_picture(ctx, "logo", include_bytes!("../assets/leek-logo.png"))
 }
 
-/// The author's parody game logo, above the Play button.
+/// The author's mark, as in Skratch: white, tinted where it is drawn.
+pub fn sk_logo(ctx: &egui::Context) -> TextureHandle {
+    logo_picture(ctx, "sk-logo", include_bytes!("../assets/sk-logo.png"))
+}
+
+/// The author's parody game logo.
+pub const GAME_LOGO: &[u8] = include_bytes!("../assets/game-logo.png");
+
+/// It, above the Play button.
 pub fn game_logo(ctx: &egui::Context) -> TextureHandle {
-    logo_picture(ctx, "game-logo", include_bytes!("../assets/game-logo.png"))
+    logo_picture(ctx, "game-logo", GAME_LOGO)
 }
 
 /// Fills `rect` with the picture, cropping the top and left so that the palms
 /// in its bottom right corner stay.
 pub fn sky(painter: &Painter, rect: Rect, backdrop: &TextureHandle) {
-    painter.image(backdrop.id(), rect, sky_uv(rect, backdrop), Color32::WHITE);
+    let uv = sky_uv(rect, backdrop.size_vec2());
+    painter.image(backdrop.id(), rect, uv, Color32::WHITE);
 }
 
 /// The part of the picture `sky` shows, as texture coordinates.
-pub fn sky_uv(rect: Rect, backdrop: &TextureHandle) -> Rect {
-    let size = backdrop.size_vec2();
+pub fn sky_uv(rect: Rect, size: egui::Vec2) -> Rect {
     let scale = (rect.width() / size.x).max(rect.height() / size.y);
     let shown = rect.size() / (size * scale);
     Rect::from_min_max(pos2(1.0 - shown.x, 1.0 - shown.y), pos2(1.0, 1.0))
@@ -666,23 +678,67 @@ pub fn big_button(ui: &mut Ui, text: &str, width: f32, enabled: bool) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(width, 72.0), Sense::click());
     let painter = ui.painter();
     let lit = enabled && (response.hovered() || response.has_focus());
-    let fill = match (enabled, lit) {
-        (false, _) => Color32::from_white_alpha(70),
-        (true, false) => Color32::from_rgb(240, 234, 242),
-        (true, true) => Color32::WHITE,
+    // after the R* Games Launcher's: a pale plate shading to grey downwards,
+    // with a thin line set in from the edge
+    let grey = |v: u8| Color32::from_gray(v);
+    let (top, bottom, line) = match (enabled, lit) {
+        (false, _) => (
+            Color32::from_white_alpha(90),
+            Color32::from_white_alpha(55),
+            Color32::from_black_alpha(60),
+        ),
+        (true, false) => (grey(250), grey(202), grey(135)),
+        (true, true) => (Color32::WHITE, grey(222), grey(120)),
     };
     painter.rect_filled(
         rect.translate(vec2(5.0, 6.0)),
         6.0,
         Color32::from_black_alpha(70),
     );
-    painter.rect_filled(rect, 6.0, fill);
+    plate(painter, rect, 6.0, top, bottom);
+    painter.rect_stroke(
+        rect.shrink(4.5),
+        3.0,
+        Stroke::new(1.5_f32, line),
+        StrokeKind::Middle,
+    );
     if lit {
         painter.rect_stroke(rect, 6.0, Stroke::new(3.0_f32, PINK), StrokeKind::Outside);
     }
     painter.text(rect.center(), Align2::CENTER_CENTER, text, head(40.0), INK);
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, text));
     enabled && response.on_hover_cursor(CursorIcon::PointingHand).clicked()
+}
+
+/// A rounded rectangle shaded from `top` to `bottom`.
+fn plate(painter: &Painter, rect: Rect, radius: f32, top: Color32, bottom: Color32) {
+    const STEPS: u32 = 6;
+    let shade = |y: f32| top.lerp_to_gamma(bottom, (y - rect.top()) / rect.height());
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(rect.center(), shade(rect.center().y));
+    // round each corner in turn, clockwise from the top left
+    let inner = rect.shrink(radius);
+    let corners = [
+        inner.left_top(),
+        inner.right_top(),
+        inner.right_bottom(),
+        inner.left_bottom(),
+    ];
+    for (n, corner) in corners.into_iter().enumerate() {
+        for step in 0..=STEPS {
+            let turn = 2.0 + n as f32 + step as f32 / STEPS as f32;
+            let at = corner + radius * egui::Vec2::angled(turn * std::f32::consts::FRAC_PI_2);
+            mesh.colored_vertex(at, shade(at.y));
+        }
+    }
+    let points = 4 * (STEPS + 1);
+    for i in 0..points {
+        mesh.add_triangle(0, 1 + i, 1 + (i + 1) % points);
+    }
+    painter.add(egui::Shape::mesh(mesh));
+    // smooths the mesh's edge
+    let edge = top.lerp_to_gamma(bottom, 0.5);
+    painter.rect_stroke(rect, radius, Stroke::new(0.7_f32, edge), StrokeKind::Middle);
 }
 
 /// A key cap, for the hints.
@@ -747,5 +803,7 @@ mod tests {
         assert_eq!(shown("fsrx fg_on"), "Fsrx FG_on");
         assert_eq!(shown("~/Downloads/GPT-Next"), "~/Downloads/GPT-Next");
         assert_eq!(shown(""), "");
+        assert_eq!(title_case("render scale (title's)"), "Render Scale (Title's)");
+        assert_eq!(title_case("a 'quoted' word"), "A 'Quoted' Word");
     }
 }

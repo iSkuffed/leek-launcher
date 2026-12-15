@@ -11,7 +11,9 @@ use eframe::egui::{
 
 /// The largest the window may be, as a share of the monitor.
 const MAX_SHARE_OF_MONITOR: f32 = 0.85;
-pub const MIN_SIZE: [f32; 2] = [980.0, 620.0];
+/// The see-through strip above the frame, for the tip of the leek's head.
+pub const HEADROOM: f32 = 14.0;
+pub const MIN_SIZE: [f32; 2] = [980.0, 620.0 + HEADROOM];
 /// The strip along the top that moves the window; the buttons are as tall.
 pub const BAR: f32 = 32.0;
 const BUTTON: egui::Vec2 = vec2(46.0, BAR);
@@ -28,7 +30,9 @@ impl Chrome {
     pub fn show(&mut self, ctx: &egui::Context) {
         self.limit_size(ctx);
         zoom_to_fit(ctx);
-        let screen = ctx.content_rect();
+        // the frame, without the strip above it
+        let mut screen = ctx.content_rect();
+        screen.min.y += HEADROOM;
         buttons(ctx, screen);
         edges(ctx, screen);
     }
@@ -64,7 +68,7 @@ impl Chrome {
 /// The window size the layout is drawn for. A larger window zooms the whole
 /// UI up evenly (sidebar, text, pictures), by the smaller of the two ratios;
 /// a smaller one keeps zoom 1.
-const DESIGN: egui::Vec2 = vec2(1280.0, 800.0);
+pub const DESIGN: egui::Vec2 = vec2(1280.0, 800.0 + HEADROOM);
 const MAX_ZOOM: f32 = 3.0;
 
 fn zoom_to_fit(ctx: &egui::Context) {
@@ -164,6 +168,10 @@ fn edges(ctx: &egui::Context, screen: Rect) {
         return;
     };
     let corner = EDGE * 2.0;
+    // above the frame there is only the leek
+    if pos.y < screen.top() {
+        return;
+    }
     let near = |d: f32, m: f32| d < m;
     let (dl, dr) = (pos.x - screen.left(), screen.right() - pos.x);
     let (dt, db) = (pos.y - screen.top(), screen.bottom() - pos.y);

@@ -16,9 +16,16 @@ It needs your own copy of the game. It downloads no game files and changes none.
   apply on the next launch.
 - **Launch Options**: frame generation, upscaler, DLSS preset, Reflex, frame
   cap, set as environment variables on the game. `linux.env` is never written.
-- **Play**: runs LARP's `linux/run.sh` and keeps its output in a log.
+- **Play**: runs LARP's `linux/run.sh` and keeps its output in a log. Shows the
+  notes of LARP's newest release.
+- **Run History**: every run's length, result, frame rates and settings, read
+  from that log, with any two side by side and a graph of the frame rates.
+  `leek-launcher --import-logs <folder>` adds saved game logs to it.
 
-LARP is the only runtime so far. Vodka is listed as coming soon.
+**Vodka** (experimental on Linux) can be picked in the sidebar instead: the
+launcher downloads `skuza-oss/vodka` and keeps its saves, settings and Proton
+prefix in `~/.local/share/leek-launcher/vodka-data/`, so a Vodka set up by hand
+is not written to. It has no VISE or Controls page yet.
 
 ## Running it
 
@@ -27,13 +34,44 @@ You need Proton and `umu-launcher` for LARP itself.
     cargo build --release
     ./target/release/leek-launcher
 
-Keys: 1–4 pages, ↑ ↓ rows, ← → values, Q/E tabs, Enter. No gamepad input yet.
+Keys: 1–6 pages, ↑ ↓ rows, ← → values, Q/E tabs, Enter. No gamepad input yet.
 
 The launcher keeps `config.toml` in `~/.config/leek-launcher/`, its logs in
 `~/.local/state/leek-launcher/` and downloads in
 `~/.local/share/leek-launcher/`.
 
+## Launcher Music
+
+To publish a build with background music, upload an Ogg Vorbis file to a host
+that serves the file directly over HTTPS. Run `sha256sum` on the Ogg file and
+put the checksum and the audio URL in a text file named `music.json`. This
+file is the manifest. It tells the launcher what to download and verify.
+
+```json
+{
+  "track": {
+    "url": "https://media.example.com/launcher-music.ogg",
+    "sha256": "paste-the-64-character-checksum-here"
+  }
+}
+```
+
+Upload `music.json` too, then put its public HTTPS URL on its own line in
+[`packaging/music-manifest-url.txt`](packaging/music-manifest-url.txt) before
+building. To try a URL before packaging, set `LEEK_LAUNCHER_MUSIC_MANIFEST_URL`
+when running the launcher. This overrides the URL built into the release.
+
+LeekLauncher downloads and checks the track in the background, then caches
+it for offline use. **Launcher Music** on the Play page switches playback on
+or off. The loop stops when the game starts and resumes when the game closes.
+Keeping the manifest URL fixed lets you change the audio URL for future
+downloads, or publish `{"track": null}` to stop offering the download.
+Installations that already have the cached track can keep playing it offline.
+
 ## Developing
+
+Source builds also need the ALSA development package (`libasound2-dev` on
+Debian or Ubuntu, `alsa-lib-devel` on Fedora).
 
     cargo test                  # offline
     cargo test -- --ignored     # asks GitHub, downloads ~170 MB into scratch/
@@ -59,9 +97,24 @@ the release must hold:
 - `SHA256SUMS.minisig`, signed with the key matching `PUBLIC_KEY` in
   `src/update.rs`
 
+## Packaging
+
+    ./packaging/build-appimage.sh   # needs podman
+    ./packaging/build-flatpak.sh    # needs flatpak and flatpak-builder
+
+Both put their file in `dist/`. Build folders go in `target/packaging/`, or in
+`$LEEK_PACKAGE_DIR` when that is set.
+
+- The **AppImage** is built on Ubuntu 22.04, so it runs where glibc is 2.35 or
+  newer. It updates itself when its folder can be written to.
+- The **Flatpak** runs the game's scripts on the host (`flatpak-spawn --host`,
+  see `src/host.rs`), so Proton and `umu-launcher` are the host's. It shares
+  `~/.config/leek-launcher/` with the other builds, can see the whole file
+  system, and leaves updating to Flatpak.
+
 ## Credits and licence
 
-GPL-3.0-or-later. LARP is by CyberLeek and the LarpCity contributors. VISE is by
+GPL-3.0-or-later. LARP is by the LARP Team. VISE is by
 letilav0 (MIT). Headings are set in Bebas Neue (SIL OFL, `assets/fonts/`). The
 backdrop was generated with ChatGPT. The parody logo
 (`assets/game-logo.png`) is the author's own art.

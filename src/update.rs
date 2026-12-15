@@ -59,7 +59,17 @@ pub fn target() -> Option<PathBuf> {
         std::env::var_os("APPDIR").map(PathBuf::from),
         std::env::current_exe().ok(),
     );
-    path.filter(|path| path.is_file())
+    path.filter(|path| path.is_file() && replaceable(path))
+}
+
+/// Whether the folder lets us put a new file over `path`; an AppImage in a
+/// system folder or on a read-only disk only gets the release page link.
+fn replaceable(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt as _;
+    path.parent()
+        .and_then(|dir| std::ffi::CString::new(dir.as_os_str().as_bytes()).ok())
+        // SAFETY: a NUL-terminated path, only read
+        .is_some_and(|dir| unsafe { libc::access(dir.as_ptr(), libc::W_OK) } == 0)
 }
 
 /// `APPIMAGE` is inherited by everything an AppImage starts, so it only names
@@ -272,6 +282,14 @@ mod tests {
         );
         assert_eq!(theirs, None);
         assert_eq!(own_appimage(None, None, p("/usr/bin/l")), None);
+    }
+
+    #[test]
+    fn only_an_appimage_in_a_writable_folder_is_replaced() {
+        assert!(replaceable(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("x").as_path()
+        ));
+        assert!(!replaceable(Path::new("/proc/version")));
     }
 
     /// Skratch's fixture, signed with the release key.

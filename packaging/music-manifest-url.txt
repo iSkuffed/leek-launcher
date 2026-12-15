@@ -1,0 +1,2 @@
+# Put the public HTTPS URL of music.json here before building a release.
+https://drive.usercontent.google.com/download?id=1XJsupBK6O9DJEaU-4Alljo-CLDX6qkq0&export=download

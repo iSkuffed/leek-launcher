@@ -1,12 +1,12 @@
 //! Running a runtime's script and reading what it logged.
 
-use crate::detect;
+use crate::{detect, host};
 use anyhow::{Context as _, Result};
 use std::{
     io::{Read as _, Seek as _, SeekFrom},
     os::unix::process::CommandExt as _,
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, Stdio},
 };
 
 pub const EXE: &str = "game_scarlett_master.exe";
@@ -51,6 +51,9 @@ pub fn find_exe(home: &Path, hints: &[PathBuf]) -> Option<PathBuf> {
 
 /// Whether `name` is an executable file in a `PATH` folder.
 pub fn on_path(name: &str) -> bool {
+    if host::in_flatpak() {
+        return host::host_has(name);
+    }
     use std::os::unix::fs::PermissionsExt as _;
     std::env::var_os("PATH").is_some_and(|path| {
         std::env::split_paths(&path).any(|dir| {
@@ -97,22 +100,35 @@ pub fn spawn(
         None => out.try_clone()?,
     };
     let mut command = if gamemode {
-        let mut command = Command::new("gamemoderun");
+        let mut command = host::command("gamemoderun", env);
         command.arg("bash");
         command
     } else {
-        Command::new("bash")
+        host::command("bash", env)
     };
     command
         .arg(script)
         .args(args)
-        .envs(env.iter().map(|(k, v)| (k, v)))
         .stdin(Stdio::null())
         .stdout(out)
         .stderr(err)
         .process_group(0)
         .spawn()
         .with_context(|| format!("starting {}", script.display()))
+}
+
+/// `text` without the terminal color codes LARP writes into its log.
+pub(crate) fn without_colors(text: &str) -> String {
+    let mut parts = text.split('\x1b');
+    let mut out = parts.next().unwrap_or("").to_owned();
+    for part in parts {
+        // "[32m" and the like: drop up to and with the closing letter
+        out.push_str(
+            part.split_once(|c: char| c.is_ascii_alphabetic())
+                .map_or("", |(_, rest)| rest),
+        );
+    }
+    out
 }
 
 /// The last `lines` lines of a log.
@@ -125,7 +141,7 @@ pub fn tail(path: &Path, lines: usize) -> String {
         file.read_to_end(&mut bytes)?;
         Ok(String::from_utf8_lossy(&bytes).into_owned())
     };
-    let text = read().unwrap_or_default();
+    let text = without_colors(&read().unwrap_or_default());
     let mut last: Vec<&str> = text.lines().rev().take(lines).collect();
     last.reverse();
     last.join("\n")
@@ -207,6 +223,14 @@ mod tests {
         assert_eq!(read(&crash), "err two\n");
         assert_eq!(read(&dir.join("sub/stderr-x.log.1")), "err one\n");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn color_codes_are_not_shown() {
+        assert_eq!(
+            without_colors("\x1b[2m12:00\x1b[0m \x1b[32mINFO\x1b[0m ok"),
+            "12:00 INFO ok"
+        );
     }
 
     #[test]

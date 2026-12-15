@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Leek Launcher
+GenericName=Game Launcher
+Comment=Unofficial GTA VI PC Launcher
+Exec=leek-launcher
+Icon=io.github.iSkuffed.LeekLauncher
+Terminal=false
+Categories=Game;
+Keywords=LARP;Proton;
+StartupWMClass=leek-launcher

@@ -2,9 +2,10 @@
 //! holds everything that is particular to it.
 
 pub mod larp;
+pub mod vodka;
 
 use crate::{config::Entry, game, net::Asset};
-use anyhow::{Result, bail};
+use anyhow::{Context as _, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -33,7 +34,6 @@ pub struct Plan<'a> {
 pub enum Runtime {
     #[default]
     Larp,
-    /// Not supported yet: listed, never picked.
     Vodka,
 }
 
@@ -42,7 +42,53 @@ pub fn pick(releases: &[Asset], prerelease: bool) -> Option<&Asset> {
     releases.iter().find(|a| a.prerelease == prerelease)
 }
 
-const SOON: &str = "Vodka is not supported yet";
+/// `dir` or the folder just inside it that `is_dir` accepts.
+fn find_in(dir: &Path, is_dir: fn(&Path) -> bool) -> Option<PathBuf> {
+    if is_dir(dir) {
+        return Some(dir.to_owned());
+    }
+    std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(|e| Some(e.ok()?.path()))
+        .find(|p| is_dir(p))
+}
+
+/// Downloads a release and unpacks it into `root/<tag>`, which must not hold a
+/// runtime already: an install is never written over.
+fn install_into(
+    asset: &Asset,
+    root: &Path,
+    progress: &mut dyn FnMut(u64),
+    is_dir: fn(&Path) -> bool,
+    unpack: fn(&Path, &Path) -> Result<()>,
+) -> Result<PathBuf> {
+    let dest = root.join(&asset.tag);
+    if let Some(found) = find_in(&dest, is_dir) {
+        return Ok(found);
+    }
+    if dest.exists() {
+        bail!(
+            "{} exists but does not hold the download; move it away first",
+            dest.display()
+        );
+    }
+    std::fs::create_dir_all(root).with_context(|| format!("creating {}", root.display()))?;
+    let archive = root.join(format!("{}.part", asset.name));
+    let staging = root.join(format!(".{}.unpacking", asset.tag));
+    let result = (|| {
+        crate::net::download(asset, &archive, progress)?;
+        let _ = std::fs::remove_dir_all(&staging);
+        unpack(&archive, &staging)?;
+        if find_in(&staging, is_dir).is_none() {
+            bail!("{} does not hold what was expected", asset.name);
+        }
+        std::fs::rename(&staging, &dest)?;
+        find_in(&dest, is_dir).context("the unpacked folder vanished")
+    })();
+    let _ = std::fs::remove_file(&archive);
+    let _ = std::fs::remove_dir_all(&staging);
+    result
+}
 
 impl Runtime {
     pub const ALL: [Self; 2] = [Self::Larp, Self::Vodka];
@@ -54,15 +100,27 @@ impl Runtime {
         }
     }
 
-    pub fn available(self) -> bool {
-        matches!(self, Self::Larp)
+    /// The variables of the player's own env file, which only LARP has.
+    pub fn linux_env(self) -> Vars {
+        match self {
+            Self::Larp => larp::env::linux_env(),
+            Self::Vodka => Vars::new(),
+        }
+    }
+
+    /// The folder that holds `data/<title>/settings.ini`.
+    pub fn data_home(self, linux_env: &Vars) -> PathBuf {
+        match self {
+            Self::Larp => larp::env::data_home(linux_env),
+            Self::Vodka => vodka::data_home(),
+        }
     }
 
     /// Whether `dir` holds this runtime.
     pub fn is_dir(self, dir: &Path) -> bool {
         match self {
             Self::Larp => larp::is_dir(dir),
-            Self::Vodka => false,
+            Self::Vodka => vodka::is_dir(dir),
         }
     }
 
@@ -70,6 +128,7 @@ impl Runtime {
     pub fn detect(self, home: &Path) -> Vec<PathBuf> {
         match self {
             Self::Larp => larp::detect(home),
+            // a Vodka set up by hand is used only when the player picks it
             Self::Vodka => Vec::new(),
         }
     }
@@ -77,8 +136,8 @@ impl Runtime {
     /// Paths of the game that this runtime's own files name.
     pub fn game_hints(self, dirs: &[&Path], linux_env: &Vars, home: &Path) -> Vec<PathBuf> {
         match self {
-            Self::Larp => larp::game_hints(dirs, linux_env, home),
-            Self::Vodka => Vec::new(),
+            // Vodka's scripts name the game the same way
+            Self::Larp | Self::Vodka => larp::game_hints(dirs, linux_env, home),
         }
     }
 
@@ -86,14 +145,14 @@ impl Runtime {
     pub fn find_dir(self, dir: &Path) -> Option<PathBuf> {
         match self {
             Self::Larp => larp::find_dir(dir),
-            Self::Vodka => None,
+            Self::Vodka => find_in(dir, vodka::is_dir),
         }
     }
 
     pub fn releases(self) -> Result<Vec<Asset>> {
         match self {
             Self::Larp => larp::releases(),
-            Self::Vodka => bail!(SOON),
+            Self::Vodka => vodka::releases(),
         }
     }
 
@@ -105,7 +164,7 @@ impl Runtime {
     ) -> Result<PathBuf> {
         match self {
             Self::Larp => larp::install(asset, root, progress),
-            Self::Vodka => bail!(SOON),
+            Self::Vodka => vodka::install(asset, root, progress),
         }
     }
 
@@ -113,7 +172,7 @@ impl Runtime {
     pub fn running(self) -> bool {
         match self {
             Self::Larp => larp::running(),
-            Self::Vodka => false,
+            Self::Vodka => vodka::running(),
         }
     }
 
@@ -127,7 +186,7 @@ impl Runtime {
     ) -> Result<Plan<'a>> {
         match self {
             Self::Larp => Ok(larp::plan(dir, game_exe, entry, data)),
-            Self::Vodka => bail!(SOON),
+            Self::Vodka => Ok(vodka::plan(dir, game_exe, entry, data)),
         }
     }
 
@@ -158,7 +217,7 @@ impl Runtime {
     ) -> Result<Child> {
         match self {
             Self::Larp => larp::setup(dir, entry, data, log),
-            Self::Vodka => bail!(SOON),
+            Self::Vodka => vodka::setup(dir, entry, data, log),
         }
     }
 }

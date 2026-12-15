@@ -7,7 +7,8 @@
 
 use crate::{
     config::{home, xdg},
-    runtime::Vars,
+    host,
+    runtime::{Runtime, Vars},
 };
 use std::{
     path::{Path, PathBuf},
@@ -121,8 +122,8 @@ pub const LAUNCH_OPTIONS: &[LaunchOption] = &[
     },
     LaunchOption {
         env: "PROTONPATH",
-        label: "Proton folder",
-        about: "Proton is the layer, made by Valve, that runs Windows games on Linux. This picks the Proton build the game runs with, such as a community GE-Proton that you have installed. Leave it empty and LARP picks one it finds.",
+        label: "Proton Version",
+        about: "Proton is the layer, made by Valve, that runs Windows games on Linux. This picks which of the Proton builds installed on this PC runs the game, from Steam's own and community ones such as GE-Proton. LARP Chooses lets LARP pick one that works with your graphics card.",
         values: &[],
     },
     LaunchOption {
@@ -168,6 +169,73 @@ pub const LAUNCH_OPTIONS: &[LaunchOption] = &[
         values: ZERO_ONE,
     },
 ];
+
+/// The Proton builds installed for Steam (its own and community ones), newest
+/// name first, each once.
+pub fn installed_protons(home: &Path) -> Vec<PathBuf> {
+    const ROOTS: [&str; 3] = [
+        ".steam/steam",
+        ".local/share/Steam",
+        ".var/app/com.valvesoftware.Steam/.local/share/Steam",
+    ];
+    let folders = ROOTS
+        .iter()
+        .flat_map(|root| {
+            let root = home.join(root);
+            [
+                root.join("compatibilitytools.d"),
+                root.join("steamapps/common"),
+            ]
+        })
+        // inside Flatpak the system's own /usr is under /run/host
+        .chain([PathBuf::from(if host::in_flatpak() {
+            "/run/host/usr/share/steam/compatibilitytools.d"
+        } else {
+            "/usr/share/steam/compatibilitytools.d"
+        })]);
+    let mut found: Vec<PathBuf> = folders
+        .filter_map(|folder| std::fs::read_dir(folder).ok())
+        .flatten()
+        .filter_map(|entry| {
+            let dir = entry.ok()?.path();
+            // the same build is often reached through two of Steam's links
+            dir.join("proton")
+                .is_file()
+                .then(|| dir.canonicalize().unwrap_or(dir))
+        })
+        // the game is started outside the sandbox, so name the path as it is there
+        .map(|dir| match dir.strip_prefix("/run/host") {
+            Ok(rest) => Path::new("/").join(rest),
+            Err(_) => dir,
+        })
+        .collect();
+    found.sort_by(|a, b| {
+        version_key(b.file_name())
+            .cmp(&version_key(a.file_name()))
+            .then_with(|| a.cmp(b))
+    });
+    found.dedup();
+    found
+}
+
+/// A name split so that its numbers sort as numbers (11-17 after 11-5).
+fn version_key(name: Option<&std::ffi::OsStr>) -> Vec<(u64, String)> {
+    let name = name.and_then(|n| n.to_str()).unwrap_or("");
+    name.split(|c: char| !c.is_ascii_alphanumeric())
+        .map(|part| {
+            let at = part
+                .find(|c: char| c.is_ascii_digit())
+                .unwrap_or(part.len());
+            let (word, rest) = part.split_at(at);
+            let number = rest
+                .split(|c: char| !c.is_ascii_digit())
+                .next()
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(0);
+            (number, word.to_owned())
+        })
+        .collect()
+}
 
 /// `NAME=value` lines of a shell env file such as `linux.env`, read for display.
 // ponytail: only $HOME is expanded; other shell syntax is shown as written
@@ -300,6 +368,7 @@ pub fn effective(
     launch: &Vars,
     linux_env: &Vars,
     data_home: &Path,
+    runtime: Runtime,
 ) -> Option<(String, Source)> {
     if let Some(value) = launch.get(var) {
         return Some((value.clone(), Source::Launcher));
@@ -313,7 +382,10 @@ pub fn effective(
         return Some((value.clone(), Source::LinuxEnv));
     }
     let nvidia = Path::new("/proc/driver/nvidia/version").exists();
-    run_script_default(var, data_home, nvidia).map(|v| (v.to_owned(), Source::RunScript))
+    // Vodka's run.sh sets no values of its own
+    run_script_default(var, data_home, nvidia)
+        .filter(|_| runtime == Runtime::Larp)
+        .map(|v| (v.to_owned(), Source::RunScript))
 }
 
 /// Whether `name` can be a custom environment variable: a shell-style name
@@ -547,7 +619,7 @@ mod tests {
         let file = vars(&[("LARP_UPSCALER", "fsr")]);
         let launch = vars(&[("LARP_UPSCALER", "dlss")]);
         assert_eq!(
-            effective("LARP_UPSCALER", &launch, &file, dir),
+            effective("LARP_UPSCALER", &launch, &file, dir, Runtime::Larp),
             Some(("dlss".into(), Source::Launcher))
         );
         assert_eq!(run_script_default("LARP_UPSCALER", dir, true), None);
@@ -568,14 +640,14 @@ mod tests {
         let launch = vars(&[("LARP_TEXTURE_DETAIL", "2")]);
         assert_eq!(extra_names(&file), ["MY_OWN", "PROTON_ENABLE_NVAPI"]);
         assert_eq!(
-            effective("PROTON_ENABLE_NVAPI", &Vars::new(), &file, dir),
+            effective("PROTON_ENABLE_NVAPI", &Vars::new(), &file, dir, Runtime::Larp),
             Some(("1".into(), Source::LinuxEnv))
         );
         assert_eq!(
-            effective("LARP_TEXTURE_DETAIL", &launch, &file, dir),
+            effective("LARP_TEXTURE_DETAIL", &launch, &file, dir, Runtime::Larp),
             Some(("2".into(), Source::Launcher))
         );
-        assert_eq!(effective("VKD3D_DEBUG", &Vars::new(), &file, dir), None);
+        assert_eq!(effective("VKD3D_DEBUG", &Vars::new(), &file, dir, Runtime::Larp), None);
         // accepted values
         let option = |name| LAUNCH_OPTIONS.iter().find(|o| o.env == name).unwrap();
         assert!(check_value(option("LARP_TEXTURE_DETAIL"), "1"));

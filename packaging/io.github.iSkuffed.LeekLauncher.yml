@@ -1,0 +1,54 @@
+app-id: io.github.iSkuffed.LeekLauncher
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: leek-launcher
+
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  # graphics cards and game controllers
+  - --device=all
+  - --filesystem=/run/udev:ro
+  # the game and LARP can be on any drive
+  - --filesystem=host
+  # Proton builds installed system-wide, under /run/host/usr
+  - --filesystem=host-os:ro
+  # flatpak-spawn --host: the launch scripts, Proton and the game run there
+  - --talk-name=org.freedesktop.Flatpak
+
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  # cargo fetches the crates (Flathub would want them listed as sources)
+  build-args:
+    - --share=network
+  env:
+    CARGO_HOME: /run/build/leek-launcher/cargo
+    # turns the self-updater off: Flatpak does the updating
+    LEEK_LAUNCHER_PACKAGED: flatpak
+
+modules:
+  - name: leek-launcher
+    buildsystem: simple
+    build-commands:
+      - cargo build --release --locked
+      - install -Dm755 target/release/leek-launcher /app/bin/leek-launcher-bin
+      - install -Dm755 packaging/flatpak-run.sh /app/bin/leek-launcher
+      - install -Dm644 -t /app/share/applications packaging/io.github.iSkuffed.LeekLauncher.desktop
+      - install -Dm644 -t /app/share/metainfo packaging/io.github.iSkuffed.LeekLauncher.metainfo.xml
+      - install -Dm644 -t /app/share/icons/hicolor/512x512/apps packaging/io.github.iSkuffed.LeekLauncher.png
+      - install -Dm644 -t /app/share/licenses/io.github.iSkuffed.LeekLauncher LICENSE
+    sources:
+      - type: dir
+        path: ..
+        skip:
+          - .git
+          - .codegraph
+          - target
+          - scratch
+          - dist

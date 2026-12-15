@@ -8,7 +8,8 @@ use std::path::PathBuf;
 
 fn usage() -> String {
     format!(
-        "{NAME}\n\n  --config-dir <dir>  keep the launcher's config and logs here\n  --data-dir <dir>    use this as LARP's data folder instead of ~/.local/share/larp\n  --page <name>       open on play, settings, options, controls or install\n  --print-launch      print what Play would run and its added environment, then exit
+        "{NAME}\n\n  --config-dir <dir>  keep the launcher's config and logs here\n  --data-dir <dir>    use this as LARP's data folder instead of ~/.local/share/larp\n  --page <name>       open on play, settings, options, controls, install or history\n  --print-launch      print what Play would run and its added environment, then exit
+  --import-logs <dir>  add the saved game logs in this folder to Run History, then exit
   --prompts <mode>    show the hints for pad or keyboard, and ignore the pad (for screenshots)"
     )
 }
@@ -20,7 +21,11 @@ fn print_launch(dir: &std::path::Path, data: Option<&std::path::Path>) -> anyhow
     let dir = entry.dir.as_deref().context("no runtime folder is set")?;
     let exe = config.game_exe.as_deref().context("no game is set")?;
     let plan = config.runtime.plan(dir, exe, entry, data)?;
-    print!("{}bash {}", if plan.gamemode { "gamemoderun " } else { "" }, plan.script.display());
+    print!(
+        "{}bash {}",
+        if plan.gamemode { "gamemoderun " } else { "" },
+        plan.script.display()
+    );
     for arg in &plan.args {
         print!(" {}", arg.display());
     }
@@ -42,7 +47,15 @@ fn print_launch(dir: &std::path::Path, data: Option<&std::path::Path>) -> anyhow
 }
 
 fn main() -> anyhow::Result<()> {
+    // glibc keeps big freed buffers (decoded pictures) for itself unless they
+    // are mapped on their own, which hands them back when freed
+    #[cfg(target_env = "gnu")]
+    // SAFETY: sets an allocator number, before any thread starts
+    unsafe {
+        libc::mallopt(libc::M_MMAP_THRESHOLD, 128 * 1024);
+    }
     let mut options = app::Options::default();
+    let mut import_logs = None;
     let mut args = std::env::args_os().skip(1);
     while let Some(arg) = args.next() {
         let mut value = || {
@@ -61,6 +74,7 @@ fn main() -> anyhow::Result<()> {
                 })
             }
             Some("--print-launch") => options.print_launch = true,
+            Some("--import-logs") => import_logs = Some(value()?),
             Some("--page") => options.page = value()?.to_string_lossy().into_owned(),
             Some("-h" | "--help") => {
                 println!("{}", usage());
@@ -79,17 +93,30 @@ fn main() -> anyhow::Result<()> {
         share: xdg("XDG_DATA_HOME", ".local/share").join(ID),
     };
 
+    if let Some(folder) = import_logs {
+        let mut logs: Vec<PathBuf> = std::fs::read_dir(&folder)?
+            .map(|entry| entry.map(|entry| entry.path()))
+            .collect::<std::io::Result<_>>()?;
+        logs.retain(|path| path.extension().is_some_and(|e| e == "log"));
+        logs.sort();
+        let added = launcher::history::import(&paths.state, &logs)?;
+        println!("{added} of {} logs added to Run History", logs.len());
+        return Ok(());
+    }
     if options.print_launch {
         return print_launch(&paths.config, options.data_dir.as_deref());
     }
     let native = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1280.0, 800.0])
+            .with_inner_size(app::chrome::DESIGN)
+            // for the strip above the frame
+            .with_transparent(true)
             .with_min_inner_size(app::chrome::MIN_SIZE)
             .with_decorations(false)
             .with_maximize_button(false)
             .with_icon(app::chrome::icon())
-            .with_app_id(ID),
+            // the desktop entry's name, which a Flatpak requires to be its id
+            .with_app_id(std::env::var("FLATPAK_ID").unwrap_or_else(|_| ID.into())),
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };

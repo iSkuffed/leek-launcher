@@ -23,6 +23,13 @@ toml = "1"
 ureq = "3"
 zip = { version = "9.3.0", default-features = false, features = ["deflate"] }
 gilrs = "0.11.2"
+libc = "0.2"
+pulldown-cmark = { version = "0.13.6", default-features = false }
+rodio = { version = "0.23", default-features = false, features = ["playback", "vorbis"] }
+tempfile = "3"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+cpal = { version = "0.18", features = ["pulseaudio"] }
 
 [features]
 # renders one frame to $EFRAME_SCREENSHOT_TO and exits

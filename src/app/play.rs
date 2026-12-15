@@ -1,11 +1,11 @@
 //! The front page: the Play button and what it will start.
 
-use super::{App, Page, short};
+use super::{App, Page, notes, short};
 use crate::style::{self, shown};
 use eframe::egui::{self, Color32, Frame, Margin, RichText, vec2};
 use launcher::{
-    game,
-    runtime::larp::{env, vise},
+    game, history,
+    runtime::{Runtime, larp::{env, vise}},
 };
 use std::{
     path::PathBuf,
@@ -29,6 +29,8 @@ pub(super) struct Play {
     looked: Option<Instant>,
     log: Option<PathBuf>,
     tail: String,
+    /// The game's launch script ended badly.
+    failed: bool,
 }
 
 impl App {
@@ -58,22 +60,39 @@ impl App {
                     None => "was killed".to_owned(),
                 }
             };
+            play.failed |= *task == Task::Game && !status.success();
             play.ended = Some((*task, how));
             play.child = None;
         }
         if let Some(log) = &play.log {
             play.tail = game::tail(log, 10);
         }
+        // a run is over once neither our script nor any game is there; this
+        // also files one that outlived an earlier launcher
+        let state = &self.paths.state;
+        if !play.seen && !matches!(play.child, Some((Task::Game, _))) && history::is_open(state) {
+            if let Err(error) = history::finish(state, &state.join("play.log"), play.failed) {
+                self.message = format!("This run was not recorded: {error}");
+            }
+            self.runs = history::load(state);
+        }
     }
 
     /// Why Play cannot start, if it cannot.
     fn blocker(&self) -> Option<&'static str> {
         if !self.has_runtime() {
-            Some("Choose or download LARP first.")
+            Some(self.no_runtime())
         } else if !self.config.game_exe.as_ref().is_some_and(|p| p.is_file()) {
             Some("Choose your game_scarlett_master.exe first.")
         } else {
             None
+        }
+    }
+
+    fn no_runtime(&self) -> &'static str {
+        match self.config.runtime {
+            Runtime::Larp => "Choose or download LARP first.",
+            Runtime::Vodka => "Choose or download Vodka first.",
         }
     }
 
@@ -100,7 +119,7 @@ impl App {
 
     pub(super) fn run_setup(&mut self) {
         if !self.has_runtime() {
-            self.message = "Choose or download LARP first.".to_owned();
+            self.message = self.no_runtime().to_owned();
         } else if !self.busy() {
             self.start(Task::Setup);
             self.go(Page::Play);
@@ -124,12 +143,21 @@ impl App {
         });
         let data = self.data_override.as_deref();
         let child = match (task, self.config.game_exe.as_deref()) {
-            (Task::Game, Some(exe)) => runtime.play(dir, exe, entry, data, &log),
+            (Task::Game, Some(exe)) => {
+                self.music.stop();
+                runtime.play(dir, exe, entry, data, &log)
+            }
             (Task::Game, None) => return,
             (Task::Setup, _) => runtime.setup(dir, entry, data, &log),
         };
         match child {
             Ok(child) => {
+                if task == Task::Game
+                    && let Err(error) = history::begin(&self.paths.state, &self.open_run())
+                {
+                    eprintln!("this run will not be recorded: {error}");
+                }
+                self.play.failed = false;
                 self.play.child = Some((task, child));
                 self.play.ended = None;
                 self.play.log = Some(log);
@@ -137,6 +165,45 @@ impl App {
                 self.message.clear();
             }
             Err(error) => self.message = format!("{error:#}"),
+        }
+    }
+
+    /// What the log will not say about the run that is starting.
+    fn open_run(&self) -> history::Open {
+        let entry = self.config.entry();
+        let yes = |on: bool| if on { "Yes" } else { "No" }.to_owned();
+        let proton = env::effective(
+            "PROTONPATH",
+            &entry.launch,
+            &self.linux_env,
+            &self.data_home,
+                    self.config.runtime)
+        .and_then(|(path, _)| {
+            Some(
+                PathBuf::from(path)
+                    .file_name()?
+                    .to_string_lossy()
+                    .into_owned(),
+            )
+        })
+        .unwrap_or_else(|| format!("{} Chooses", self.config.runtime.name()));
+        let vise = matches!(
+            self.vise_state(),
+            Some(vise::State::Installed { enabled: true, .. })
+        );
+        history::Open {
+            started: history::now(),
+            settings: [
+                ("proton", proton),
+                (
+                    "gamemode",
+                    yes(!entry.no_gamemode && game::on_path("gamemoderun")),
+                ),
+                ("vise", yes(vise)),
+                ("runtime", self.config.runtime.name().to_owned()),
+            ]
+            .map(|(name, value)| (name.to_owned(), value))
+            .into(),
         }
     }
 
@@ -156,6 +223,11 @@ impl App {
         // a wide window centres the page rather than stretching the card
         const WIDTH: f32 = 1000.0;
         let full = ui.available_size();
+        // the logo's glow spills past its column, but not onto the sidebar
+        let sky = ui
+            .ctx()
+            .available_rect()
+            .with_min_x(ui.max_rect().left() - 32.0);
         let width = full.x.min(WIDTH);
         let left = (width * 0.44).clamp(300.0, 420.0);
         ui.horizontal_top(|ui| {
@@ -168,10 +240,18 @@ impl App {
                     ui.set_width(left);
                     ui.add_space(full.y * 0.14);
                     let size = self.game_logo.size_vec2();
-                    ui.add(
-                        egui::Image::new(&self.game_logo)
-                            .fit_to_exact_size(size * (left / size.x).min(270.0 / size.y)),
-                    );
+                    let size = size * (left / size.x).min(270.0 / size.y);
+                    let (at, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                    // the colours hold still while the game has the machine
+                    let time = if self.game_running() {
+                        0.0
+                    } else {
+                        ui.input(|i| i.time)
+                    };
+                    let mut glow = ui.painter().clone();
+                    glow.set_clip_rect(sky);
+                    self.neon.paint(&glow, at, time);
+                    egui::Image::new(&self.game_logo).paint_at(ui, at);
                     ui.add_space(30.0);
                     let text = match (self.blocker(), self.game_running()) {
                         (_, true) => "RUNNING",
@@ -183,6 +263,7 @@ impl App {
                     }
                     ui.add_space(14.0);
                     ui.label(RichText::new(self.status()).size(15.0));
+                    self.music_control(ui);
                 },
             );
             ui.add_space(24.0);
@@ -190,43 +271,68 @@ impl App {
                 ui.set_max_width(width - left - 24.0);
                 // below the window buttons
                 ui.add_space(40.0);
-                self.card(ui);
+                // the log's lines can make the two boxes taller than the window
+                egui::ScrollArea::vertical()
+                    .id_salt("front")
+                    .show(ui, |ui| {
+                        self.card(ui);
+                        ui.add_space(12.0);
+                        self.news(ui);
+                    });
             });
         });
     }
 
     /// What Play will start, and the script's last lines once it ran.
     fn card(&mut self, ui: &mut egui::Ui) {
-        Frame::NONE
-            .fill(Color32::from_rgba_unmultiplied(24, 10, 32, 215))
-            .corner_radius(4)
-            .inner_margin(Margin::same(18))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.label(RichText::new("THIS RUN").font(style::head(28.0)));
-                let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 3.0), egui::Sense::hover());
-                ui.painter().rect_filled(rect, 0.0, style::PINK);
-                ui.add_space(8.0);
-                let fact = |ui: &mut egui::Ui, name: &str, value: String| {
-                    ui.horizontal(|ui| {
-                        ui.add_sized([120.0, 18.0], |ui: &mut egui::Ui| {
-                            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                                ui.label(RichText::new(name).size(13.0).color(style::DIM))
-                            })
-                            .inner
-                        });
-                        ui.add(egui::Label::new(RichText::new(&value).size(14.0)).truncate()).on_hover_text(value);
+        boxed(ui, "THIS RUN", |ui| {
+            let fact = |ui: &mut egui::Ui, name: &str, value: String| {
+                ui.horizontal(|ui| {
+                    ui.add_sized([120.0, 18.0], |ui: &mut egui::Ui| {
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.label(RichText::new(name).size(13.0).color(style::DIM))
+                        })
+                        .inner
                     });
-                };
-                let path = |p: &Option<PathBuf>| p.as_deref().map_or("Not Set".to_owned(), short);
-                fact(ui, self.config.runtime.name(), path(&self.config.entry().dir));
-                fact(ui, "Game", path(&self.config.game_exe));
-                let value = |var: &str| {
-                    env::effective(var, &self.config.entry().launch, &self.linux_env, &self.data_home)
-                        .map_or("Game Chooses".to_owned(), |(v, _)| v)
-                };
-                fact(ui, "Upscaler", format!("{}, {}", shown(&value("LARP_UPSCALER")), shown(&value("LARP_UPSCALER_SCALE"))));
-                fact(ui, "Frame Generation", shown(&value("LARP_FRAME_GENERATION")));
+                    ui.add(egui::Label::new(RichText::new(&value).size(14.0)).truncate())
+                        .on_hover_text(value);
+                });
+            };
+            let path = |p: &Option<PathBuf>| p.as_deref().map_or("Not Set".to_owned(), short);
+            fact(
+                ui,
+                self.config.runtime.name(),
+                path(&self.config.entry().dir),
+            );
+            fact(ui, "Game", path(&self.config.game_exe));
+            let value = |var: &str| {
+                env::effective(
+                    var,
+                    &self.config.entry().launch,
+                    &self.linux_env,
+                    &self.data_home,
+                    self.config.runtime)
+                .map(|(v, _)| v)
+                .or_else(|| self.settings.value(var).map(str::to_owned))
+                .unwrap_or_else(|| "Game Chooses".to_owned())
+            };
+            fact(
+                ui,
+                "Upscaler",
+                format!(
+                    "{}, {}",
+                    shown(&value("LARP_UPSCALER")),
+                    shown(&value("LARP_UPSCALER_SCALE"))
+                ),
+            );
+            fact(
+                ui,
+                "Frame Generation",
+                shown(&value("LARP_FRAME_GENERATION")),
+            );
+            // VISE loads into LARP's folder only
+            let larp = self.config.runtime == Runtime::Larp;
+            if larp {
                 let vise_text = match self.vise_state() {
                     Some(vise::State::Installed { enabled, version }) => format!(
                         "{}{}",
@@ -236,44 +342,136 @@ impl App {
                     _ => "Not Installed".to_owned(),
                 };
                 fact(ui, "VISE", shown(&vise_text));
-                if self.linux_env.contains_key("WINEDLLOVERRIDES")
-                    && matches!(self.vise_state(), Some(vise::State::Installed { enabled: true, .. }))
-                {
-                    ui.label(
-                        RichText::new("Set the VISE controller override in Launch Options or VISE will not load.")
-                            .color(style::WARN),
-                    );
-                }
-                ui.add_space(10.0);
-                ui.horizontal(|ui| {
+            }
+            if self.linux_env.contains_key("WINEDLLOVERRIDES")
+                && matches!(
+                    self.vise_state(),
+                    Some(vise::State::Installed { enabled: true, .. })
+                )
+            {
+                ui.label(
+                    RichText::new(
+                        "Set the VISE controller override in Launch Options or VISE will not load.",
+                    )
+                    .color(style::WARN),
+                );
+            }
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if larp {
                     match self.vise_button() {
                         Ok(action) => {
-                            if ui.button(RichText::new(format!("VISE: {action}")).font(style::head(20.0))).clicked() {
+                            if ui
+                                .button(
+                                    RichText::new(format!("VISE: {action}")).font(style::head(20.0)),
+                                )
+                                .clicked()
+                            {
                                 self.install_vise();
                             }
                         }
                         Err(why) => {
-                            ui.add_enabled(false, egui::Button::new(RichText::new("VISE").font(style::head(20.0))))
-                                .on_disabled_hover_text(why);
+                            ui.add_enabled(
+                                false,
+                                egui::Button::new(RichText::new("VISE").font(style::head(20.0))),
+                            )
+                            .on_disabled_hover_text(why);
                         }
                     }
-                    if let Some(log) = &self.play.log
-                        && ui.button(RichText::new("OPEN LOG").font(style::head(20.0))).clicked()
-                        && let Err(error) = std::process::Command::new("xdg-open").arg(log).spawn()
-                    {
-                        self.message = format!("Could not open the log: {error}");
-                    }
-                });
-                if !self.play.tail.is_empty() {
-                    ui.add_space(8.0);
-                    for line in self.play.tail.lines() {
-                        ui.add(
-                            egui::Label::new(RichText::new(line).monospace().size(11.0).color(style::DIM)).truncate(),
-                        );
-                    }
+                }
+                if let Some(log) = &self.play.log
+                    && ui
+                        .button(RichText::new("OPEN LOG").font(style::head(20.0)))
+                        .clicked()
+                    && let Err(error) = std::process::Command::new("xdg-open").arg(log).spawn()
+                {
+                    self.message = format!("Could not open the log: {error}");
                 }
             });
+            if !self.play.tail.is_empty() {
+                ui.add_space(8.0);
+                for line in self.play.tail.lines() {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(line).monospace().size(11.0).color(style::DIM),
+                        )
+                        .truncate(),
+                    );
+                }
+            }
+        });
         // VISE's version is asked for here too, for the button above
         self.fetch_releases(false);
     }
+
+    /// The notes of the runtime's newest release, from GitHub.
+    fn news(&mut self, ui: &mut egui::Ui) {
+        let mut retry = false;
+        let mut open = None;
+        boxed(ui, "NEWS", |ui| match self.install.newest() {
+            Err(why) => {
+                let name = self.config.runtime.name();
+                ui.label(RichText::new(format!("{name} releases: {why}")).color(style::DIM));
+                retry = self.install.failed() && ui.button("Try Again").clicked();
+            }
+            Ok(release) => {
+                let kind = if release.prerelease {
+                    "Pre-Release"
+                } else {
+                    "Release"
+                };
+                let date = release.published.get(..10).unwrap_or_default();
+                ui.label(
+                    RichText::new(format!("{} {}", self.config.runtime.name(), release.tag))
+                        .font(style::head(22.0)),
+                );
+                ui.label(
+                    RichText::new(format!("{kind}, {date}"))
+                        .size(13.0)
+                        .color(style::DIM),
+                );
+                ui.add_space(4.0);
+                if !release.page.is_empty()
+                    && ui
+                        .button(RichText::new("OPEN ON GITHUB").font(style::head(20.0)))
+                        .clicked()
+                {
+                    open = Some(release.page.clone());
+                }
+                ui.add_space(6.0);
+                egui::ScrollArea::vertical()
+                    .id_salt("news")
+                    .max_height((ui.available_height() - 40.0).max(120.0))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        notes::show(ui, &release.notes, &release.page);
+                    });
+            }
+        });
+        if retry {
+            self.fetch_releases(true);
+        }
+        if let Some(page) = open
+            && let Err(error) = std::process::Command::new("xdg-open").arg(page).spawn()
+        {
+            self.message = format!("Could not open the page: {error}");
+        }
+    }
+}
+
+/// The dark box of the Play page, with its title and pink rule.
+fn boxed(ui: &mut egui::Ui, title: &str, contents: impl FnOnce(&mut egui::Ui)) {
+    Frame::NONE
+        .fill(Color32::from_rgba_unmultiplied(24, 10, 32, 215))
+        .corner_radius(4)
+        .inner_margin(Margin::same(18))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(title).font(style::head(28.0)));
+            let (rect, _) =
+                ui.allocate_exact_size(vec2(ui.available_width(), 3.0), egui::Sense::hover());
+            ui.painter().rect_filled(rect, 0.0, style::PINK);
+            ui.add_space(8.0);
+            contents(ui);
+        });
 }

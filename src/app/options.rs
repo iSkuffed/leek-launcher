@@ -1,12 +1,13 @@
 //! Launch Options: environment variables set on the game's process. They are
 //! kept in the launcher's config and passed to the game.
 
-use super::{Action, App, MenuRow};
+use super::{Action, App, MenuRow, chrome};
 use crate::style::{self, Control, Event, shown};
 use eframe::egui::{self, Color32, Frame, Key, Margin, RichText, TextEdit, vec2};
 use launcher::{
     game,
     runtime::{
+        Runtime, vodka,
         Vars,
         larp::env::{self, LAUNCH_OPTIONS, LaunchOption},
     },
@@ -71,6 +72,10 @@ fn reset_override(launch: &mut Vars, custom: &mut Vars, var: &str) {
 }
 
 fn option_value_label(option: &LaunchOption, value: &str) -> String {
+    if option.env == "PROTONPATH" {
+        let folder = std::path::Path::new(value).file_name();
+        return folder.map_or_else(|| value.to_owned(), |n| n.to_string_lossy().into_owned());
+    }
     if option.env == "LARP_LINUX_GPU" {
         return match value.to_ascii_lowercase().as_str() {
             "nvidia" => "NVIDIA".to_owned(),
@@ -221,7 +226,7 @@ impl App {
             &entry.launch,
             &self.linux_env,
             &self.data_home,
-        )
+                    self.config.runtime)
         .map(|(value, _)| value.to_ascii_lowercase());
         match selected.as_deref() {
             Some("amd") => true,
@@ -252,7 +257,7 @@ impl App {
             &entry.launch,
             &self.linux_env,
             &self.data_home,
-        )
+                    self.config.runtime)
         .map(|(value, _)| value.to_ascii_lowercase());
         match selected.as_deref() {
             Some("nvidia") => true,
@@ -270,12 +275,12 @@ impl App {
 
     fn option_value(&self, var: &str) -> Option<String> {
         let entry = self.config.entry();
-        env::effective(var, &entry.launch, &self.linux_env, &self.data_home).map(|(value, _)| value)
+        env::effective(var, &entry.launch, &self.linux_env, &self.data_home, self.config.runtime).map(|(value, _)| value)
     }
 
     /// What the game gets when the launcher leaves the variable alone.
     fn without_launcher(&self, var: &str) -> Option<(String, env::Source)> {
-        env::effective(var, &Vars::new(), &self.linux_env, &self.data_home)
+        env::effective(var, &Vars::new(), &self.linux_env, &self.data_home, self.config.runtime)
     }
 
     /// The value LL sets for `var`, if it does: a launch option or a custom one.
@@ -354,7 +359,9 @@ impl App {
         } else {
             Self::option_value_text(option, chosen, &fallback)
         };
-        let (action, control) = if option.values.is_empty() {
+        let (action, control) = if option.env == "PROTONPATH" {
+            (Action::Launch(n), Control::Pick(text))
+        } else if option.values.is_empty() {
             (
                 Action::Var(option.env.to_owned()),
                 Control::Button {
@@ -466,7 +473,11 @@ impl App {
             "Settings for tracking down problems. Leave these alone unless a fix or a bug report asks you to change them.\n\n{}",
             crash.about
         );
-        let mut rows = vec![gamemode, crash];
+        // Vodka's stderr stays in play.log, so it has no crash log to keep
+        let mut rows = match self.config.runtime {
+            Runtime::Larp => vec![gamemode, crash],
+            Runtime::Vodka => vec![gamemode],
+        };
         let hidden = self.option_value("LARP_FRAME_GENERATION");
         let upscaler = self.option_value("LARP_UPSCALER");
         rows.extend(
@@ -475,6 +486,7 @@ impl App {
                 .enumerate()
                 .filter(|(_, o)| {
                     !is_hidden(o.env, hidden.as_deref(), upscaler.as_deref())
+                        && !(self.config.runtime == Runtime::Vodka && vodka::UNUSED.contains(&o.env))
                         && !(amd_only_option(o.env) && !self.amd_selected())
                         && !(nvidia_only_option(o.env) && !self.nvidia_selected())
                         && (!self.settings.has_env(o.env) || o.env == "LARP_PRELOAD_THREADS")
@@ -580,6 +592,33 @@ impl App {
         self.save_config();
     }
 
+    /// Steps through "LARP Chooses" and then each installed Proton.
+    fn change_proton(&mut self, var: &str, event: Event) {
+        let len = self.protons.len() as i32 + 1;
+        // step from the one shown, which `linux.env` may have set
+        let shown = self
+            .set_here(var)
+            .cloned()
+            .or_else(|| self.without_launcher(var).map(|(path, _)| path));
+        let now = shown.and_then(|path| {
+            let path = std::fs::canonicalize(&path).unwrap_or_else(|_| path.into());
+            self.protons.iter().position(|p| *p == path)
+        });
+        let now = now.map_or(0, |i| i as i32 + 1);
+        let next = match event {
+            Event::Step(by) => (now + by).rem_euclid(len),
+            Event::Activate => (now + 1) % len,
+            _ => return,
+        };
+        let path = (next > 0).then(|| self.protons[next as usize - 1].display().to_string());
+        let entry = self.config.entry_mut();
+        reset_override(&mut entry.launch, &mut entry.custom, var);
+        if let Some(path) = path {
+            entry.launch.insert(var.to_owned(), path);
+        }
+        self.save_config();
+    }
+
     pub(super) fn change_option(&mut self, n: usize, event: Event) {
         let option = &LAUNCH_OPTIONS[n];
         if matches!(event, Event::Reset) {
@@ -587,6 +626,9 @@ impl App {
             reset_override(&mut entry.launch, &mut entry.custom, option.env);
             self.save_config();
             return;
+        }
+        if option.env == "PROTONPATH" {
+            return self.change_proton(option.env, event);
         }
         if is_amount(option) {
             let values: Vec<String> = option
@@ -670,7 +712,15 @@ impl App {
             .fill(Color32::from_rgba_unmultiplied(24, 10, 32, 245))
             .corner_radius(4)
             .inner_margin(Margin::same(20));
-        let modal = egui::Modal::new("custom-options".into()).frame(frame).show(ctx, |ui| {
+        // dim the frame only, not the strip above it
+        let mut frame_area = ctx.content_rect();
+        frame_area.min.y += chrome::HEADROOM;
+        ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, "custom-dim".into()))
+            .rect_filled(frame_area, 0.0, Color32::from_black_alpha(100));
+        let modal = egui::Modal::new("custom-options".into())
+            .frame(frame)
+            .backdrop_color(Color32::TRANSPARENT)
+            .show(ctx, |ui| {
             ui.set_width(620.0);
             if let Some(name) = editor.only.clone() {
                 let option = LAUNCH_OPTIONS.iter().find(|o| o.env == name);
@@ -808,6 +858,35 @@ impl App {
         if !(done || modal.should_close()) {
             self.custom = Some(editor);
         }
+    }
+}
+
+/// The help on the settings pages was written for LARP. Vodka reads the same
+/// options, but its `run.sh` sets no values of its own.
+fn for_vodka(text: &str) -> String {
+    const LARP_ONLY: [&str; 3] = ["LARP's Linux script", "LARP turns", "LARP asks"];
+    text.split_inclusive(". ")
+        .filter(|sentence| !LARP_ONLY.iter().any(|p| sentence.contains(p)))
+        .collect::<String>()
+        .replace("LARP", "Vodka")
+}
+
+pub(super) fn reword_for_vodka(row: &mut MenuRow) {
+    let value = match &mut row.control {
+        Control::Slider { text, .. } | Control::Pick(text) | Control::Info(text) => Some(text),
+        Control::Button { value, .. } => Some(value),
+        Control::Keys { .. } => None,
+    };
+    for text in [Some(&mut row.label), Some(&mut row.about), Some(&mut row.footnote), value, row.warning.as_mut()]
+        .into_iter()
+        .flatten()
+    {
+        // "Runtime" is where LARP's script would have named a value
+        *text = if text == "Runtime" {
+            "Vodka Chooses".to_owned()
+        } else {
+            for_vodka(text)
+        };
     }
 }
 

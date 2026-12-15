@@ -135,6 +135,10 @@ void main() {
 
 pub struct Haze {
     gl: Option<Shader>,
+    /// The sharp picture, kept only when the shader could not be made.
+    plain: Option<TextureHandle>,
+    /// The picture's size, which decides the part of it shown.
+    size: egui::Vec2,
     blurred: TextureHandle,
     /// Seconds of motion so far; it only counts while the haze moves.
     clock: f32,
@@ -152,6 +156,7 @@ impl Haze {
         let picture = image::load_from_memory(file)
             .expect("a bundled picture")
             .into_rgba8();
+        let full = egui::vec2(picture.width() as f32, picture.height() as f32);
         let height = picture.height() * BLUR_WIDTH / picture.width();
         let small = image::imageops::resize(
             &picture,
@@ -183,8 +188,11 @@ impl Haze {
                 None
             }
         });
+        let plain = gl.is_none().then(|| style::backdrop(&cc.egui_ctx));
         Self {
             gl,
+            plain,
+            size: full,
             blurred,
             clock: 0.0,
             last: None,
@@ -202,7 +210,7 @@ impl Haze {
     }
 
     /// Paints it over `rect`; `moving` advances the clock, else it holds still.
-    pub fn paint(&mut self, painter: &Painter, rect: Rect, picture: &TextureHandle, moving: bool) {
+    pub fn paint(&mut self, painter: &Painter, rect: Rect, moving: bool) {
         let now = Instant::now();
         if moving && let Some(last) = self.last {
             self.clock += (now - last).as_secs_f32().min(0.25) * SPEED;
@@ -210,10 +218,12 @@ impl Haze {
         // after a pause the next step is from now, not from the last frame
         self.last = moving.then_some(now);
         let Some(shader) = &self.gl else {
-            style::sky(painter, rect, picture);
+            if let Some(picture) = &self.plain {
+                style::sky(painter, rect, picture);
+            }
             return;
         };
-        let uv = style::sky_uv(rect, picture);
+        let uv = style::sky_uv(rect, self.size);
         let params = Params {
             uv: [uv.min.x, uv.min.y, uv.max.x, uv.max.y],
             aspect: rect.width() / rect.height(),
