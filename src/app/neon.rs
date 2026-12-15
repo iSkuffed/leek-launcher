@@ -337,14 +337,19 @@ mod tests {
 
     #[test]
     fn the_line_goes_once_around_the_logo() {
-        let (path, _) = outline(include_bytes!("../../assets/game-logo.png"));
-        assert!((8..600).contains(&path.len()), "{}", path.len());
-        // it reaches round all four sides, not just one letter
-        let around = path.iter().fold(Rect::NOTHING, |mut r, p| {
-            r.extend_with(*p);
-            r
-        });
-        assert!(around.width() > 0.8 && around.height() > 0.85, "{around:?}");
+        for choice in [
+            launcher::config::PlayLogo::GrandTheftAutoVi,
+            launcher::config::PlayLogo::ClaudeTheftAuto,
+        ] {
+            let (path, _) = outline(crate::style::game_logo_file(choice));
+            assert!((8..600).contains(&path.len()), "{}", path.len());
+            // it reaches round all four sides, not just one letter
+            let around = path.iter().fold(Rect::NOTHING, |mut r, p| {
+                r.extend_with(*p);
+                r
+            });
+            assert!(around.width() > 0.8 && around.height() > 0.85, "{around:?}");
+        }
     }
 
     #[test]
