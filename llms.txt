@@ -4,7 +4,7 @@
 
 - Linux: AppImage or Flatpak (stable). Needs Proton and umu-launcher.
 - Windows: installer (beta, needs testers).
-- Features: Game Settings built from LARP's settings.ini, Launch Options (upscaler, DLSS preset, frame generation, Reflex, frame cap, Proton version), Install and update of LARP/Vodka, Run History with an FPS graph, Port Watch (GTA VI port builds and news from portwatch.online).
+- Features: Game Settings built from LARP's settings.ini, Launch Options (upscaler, DLSS preset, frame generation, Reflex, frame cap, Proton version), Install and update of LARP/Vodka, Run History with an FPS graph, Port Watch (GTA VI port builds and news from portwatch.online and a ranking from buildwatch.online). The website also has a Community Results section with public numbers (runs, FPS, ratings, build scores) from ViceBoard, BuildWatch VI and PortWatch VI.
 
 ## Links
 - [Website](https://iskuffed.github.io/leek-launcher/)
