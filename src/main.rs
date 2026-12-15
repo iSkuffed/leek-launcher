@@ -16,7 +16,7 @@ fn usage() -> String {
         "~/.local/share/larp"
     };
     format!(
-        "{NAME}\n\n  --config-dir <dir>  keep the launcher's config and logs here\n  --data-dir <dir>    use this as LARP's data folder instead of {data}\n  --page <name>       open on play, settings, options, controls, install or history\n  --print-launch      print what Play would run and its added environment, then exit
+        "{NAME}\n\n  --config-dir <dir>  keep the launcher's config and logs here\n  --data-dir <dir>    use this as LARP's data folder instead of {data}\n  --page <name>       open on play, settings, options, controls, install, history or portwatch\n  --print-launch      print what Play would run and its added environment, then exit
   --import-logs <dir>  add the saved game logs in this folder to Run History, then exit
   --prompts <mode>    show the hints for pad or keyboard, and ignore the pad (for screenshots)"
     )

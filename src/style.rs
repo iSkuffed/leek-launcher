@@ -22,7 +22,12 @@ pub const ROW_HEIGHT: f32 = 40.0;
 
 /// Names written as acronyms (or in their own case) on screen. Only what is
 /// shown changes; LARP's files and `config.toml` keep the spelling LARP reads.
-const ACRONYMS: [(&str, &str); 28] = [
+const ACRONYMS: [(&str, &str); 32] = [
+    // port projects named on the Port Watch page
+    ("larpcity", "LarpCity"),
+    ("minixs", "MiniXS"),
+    ("darlinglucia", "DarlingLucia"),
+    ("rdna", "RDNA"),
     ("gb", "GB"),
     ("mb", "MB"),
     ("hud", "HUD"),
@@ -217,6 +222,7 @@ pub enum Icon {
     Controls,
     Install,
     History,
+    Watch,
     Help,
     Speaker,
     Muted,
@@ -230,6 +236,7 @@ impl Icon {
             Self::Controls => include_bytes!("../assets/icons/controls.png"),
             Self::Install => include_bytes!("../assets/icons/install.png"),
             Self::History => include_bytes!("../assets/icons/history.png"),
+            Self::Watch => include_bytes!("../assets/icons/watch.png"),
             Self::Help => include_bytes!("../assets/icons/help.png"),
             Self::Speaker => include_bytes!("../assets/icons/speaker.png"),
             Self::Muted => include_bytes!("../assets/icons/muted.png"),
@@ -870,7 +877,10 @@ mod tests {
         assert_eq!(shown("fsrx fg_on"), "Fsrx FG_on");
         assert_eq!(shown("~/Downloads/GPT-Next"), "~/Downloads/GPT-Next");
         assert_eq!(shown(""), "");
-        assert_eq!(title_case("render scale (title's)"), "Render Scale (Title's)");
+        assert_eq!(
+            title_case("render scale (title's)"),
+            "Render Scale (Title's)"
+        );
         assert_eq!(title_case("a 'quoted' word"), "A 'Quoted' Word");
     }
 }

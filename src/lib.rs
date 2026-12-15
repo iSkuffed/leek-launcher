@@ -15,5 +15,6 @@ pub mod game;
 pub mod history;
 pub mod host;
 pub mod net;
+pub mod portwatch;
 pub mod runtime;
 pub mod update;

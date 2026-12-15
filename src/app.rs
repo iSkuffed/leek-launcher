@@ -15,6 +15,7 @@ mod notes;
 mod options;
 pub mod pad;
 mod play;
+mod portwatch;
 mod settings;
 mod updates;
 
@@ -65,16 +66,18 @@ enum Page {
     Controls,
     Install,
     History,
+    PortWatch,
 }
 
 /// Each page with its sidebar icon; Play has none drawn, so a triangle.
-const PAGES: [(Page, Option<Icon>, &str); 6] = [
+const PAGES: [(Page, Option<Icon>, &str); 7] = [
     (Page::Play, None, "Play"),
     (Page::Settings, Some(Icon::Settings), "Game Settings"),
     (Page::Options, Some(Icon::Options), "Launch Options"),
     (Page::Controls, Some(Icon::Controls), "Controls"),
     (Page::Install, Some(Icon::Install), "Install"),
     (Page::History, Some(Icon::History), "Run History"),
+    (Page::PortWatch, Some(Icon::Watch), "Port Watch"),
 ];
 
 /// What a row changes.
@@ -91,6 +94,8 @@ enum Action {
     Controls(controls::Row),
     /// A recorded run, by when it started.
     Run(u64),
+    /// A page on the web, opened in the browser.
+    Open(String),
 }
 
 struct MenuRow {
@@ -125,6 +130,7 @@ enum Done {
     Vise(Result<String, String>),
     Picked(PickFor, Option<PathBuf>),
     Music(Result<Option<PathBuf>, String>),
+    Watch(Result<launcher::portwatch::Report, String>),
 }
 
 /// The download in progress.
@@ -160,6 +166,10 @@ pub struct App {
     runs: Vec<launcher::history::Run>,
     /// The run the others are compared against.
     pinned: Option<u64>,
+    /// PortWatch's lists, as last read, and why the last read failed.
+    watch: Option<launcher::portwatch::Report>,
+    watch_error: Option<String>,
+    watching: bool,
     page: Page,
     /// The sidebar entry that has the focus, when the sidebar has it.
     side: Option<usize>,
@@ -236,6 +246,7 @@ impl App {
             "controls" => Page::Controls,
             "install" => Page::Install,
             "history" => Page::History,
+            "portwatch" => Page::PortWatch,
             _ => Page::Play,
         };
         let (sender, receiver) = mpsc::channel();
@@ -251,6 +262,9 @@ impl App {
             protons: Vec::new(),
             runs: Vec::new(),
             pinned: None,
+            watch: None,
+            watch_error: None,
+            watching: false,
             page: Page::Play,
             side: None,
             custom: None,
@@ -281,6 +295,7 @@ impl App {
             app.follow_folder();
         }
         app.runs = launcher::history::load(&app.paths.state);
+        app.watch = launcher::portwatch::load(&app.paths.state);
         app.go(page);
         if !app.config.update_check_off {
             app.check_for_updates();
@@ -300,6 +315,9 @@ impl App {
         if page == Page::Install {
             self.builds = self.config.runtime.detect(&config::home());
             self.fetch_releases(false);
+        }
+        if page == Page::PortWatch {
+            self.fetch_watch();
         }
         // one may have been added or removed since
         if page == Page::Options || page == Page::Settings {
@@ -366,6 +384,7 @@ impl App {
                         self.install.fetched(result);
                     }
                 }
+                Done::Watch(result) => self.watched(result),
                 Done::Installed(result) => {
                     self.job = None;
                     match result {
@@ -400,6 +419,7 @@ impl App {
             Page::Controls => self.control_rows(),
             Page::Install => self.install_rows(),
             Page::History => self.history_rows(),
+            Page::PortWatch => self.watch_rows(),
         };
         if self.config.runtime == Runtime::Vodka
             && matches!(self.page, Page::Settings | Page::Options)
@@ -432,6 +452,7 @@ impl App {
             Action::Install(row) => self.change_install(*row, event),
             Action::Controls(row) => self.change_control(*row, event),
             Action::Run(started) => self.change_run(*started, event),
+            Action::Open(link) => self.open_link(link, event),
         }
     }
 
@@ -440,6 +461,7 @@ impl App {
             Page::Settings => self.settings.tabs(),
             Page::Controls => self.controls.tabs(),
             Page::History => vec!["Runs".to_owned(), "Graph".to_owned()],
+            Page::PortWatch => vec!["Builds".to_owned(), "News".to_owned()],
             _ => Vec::new(),
         }
     }
@@ -493,8 +515,7 @@ impl App {
             (&[Key::Delete, Key::Backspace], Nav::Reset),
             (&[Key::Enter], Nav::Select),
         ] {
-            if music_focused && matches!(nav, Nav::Left | Nav::Right | Nav::Reset | Nav::Select)
-            {
+            if music_focused && matches!(nav, Nav::Left | Nav::Right | Nav::Reset | Nav::Select) {
                 continue;
             }
             // every key is consumed, so no `any`
@@ -867,7 +888,9 @@ impl App {
                 match binding {
                     Some(true) => hint(ui, Prompt::AddKey, "ADD KEY"),
                     Some(false) => {}
-                    None if self.page != Page::History => hint(ui, Prompt::Change, "CHANGE"),
+                    None if !matches!(self.page, Page::History | Page::PortWatch) => {
+                        hint(ui, Prompt::Change, "CHANGE")
+                    }
                     None => {}
                 }
                 hint(ui, Prompt::Move, "MOVE");
@@ -958,6 +981,7 @@ impl App {
         self.selected = self.selected.min(rows.len().saturating_sub(1));
         if rows.is_empty() {
             let why = match self.page {
+                Page::PortWatch => self.watch_empty(),
                 Page::History => {
                     "No runs recorded yet. Press Play, and the run is listed here once the game closes."
                 }
@@ -970,6 +994,8 @@ impl App {
         // two runs side by side need the room
         let share = if self.page == Page::History {
             0.5
+        } else if self.page == Page::PortWatch {
+            0.55
         } else {
             0.62
         };
