@@ -16,12 +16,14 @@ use std::{
 /// Environment variables by name.
 pub type Vars = BTreeMap<String, String>;
 
-/// A script to run: `bash script args`, with `env` added to the environment.
+/// A script to run: `bash script args` (PowerShell on Windows), with `env`
+/// added to the environment.
 pub struct Plan<'a> {
     pub script: PathBuf,
     pub args: Vec<&'a Path>,
     pub env: Vec<(String, String)>,
-    /// Set over the player's `linux.env`, which would win over `env`.
+    /// Set over the player's `linux.env`, which would win over `env`. On
+    /// Windows, everything the game gets: it goes through `user.env`.
     pub overlay: Vars,
     /// Run under `gamemoderun`.
     pub gamemode: bool,
@@ -91,7 +93,11 @@ fn install_into(
 }
 
 impl Runtime {
+    #[cfg(not(windows))]
     pub const ALL: [Self; 2] = [Self::Larp, Self::Vodka];
+    /// Vodka's package and scripts are for Linux only.
+    #[cfg(windows)]
+    pub const ALL: [Self; 1] = [Self::Larp];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -100,18 +106,19 @@ impl Runtime {
         }
     }
 
-    /// The variables of the player's own env file, which only LARP has.
-    pub fn linux_env(self) -> Vars {
+    /// The variables of the player's own env file, which only LARP has. On
+    /// Windows it is in the runtime's folder, `dir`.
+    pub fn linux_env(self, dir: Option<&Path>) -> Vars {
         match self {
-            Self::Larp => larp::env::linux_env(),
+            Self::Larp => larp::env::linux_env(dir),
             Self::Vodka => Vars::new(),
         }
     }
 
     /// The folder that holds `data/<title>/settings.ini`.
-    pub fn data_home(self, linux_env: &Vars) -> PathBuf {
+    pub fn data_home(self, dir: Option<&Path>, linux_env: &Vars) -> PathBuf {
         match self {
-            Self::Larp => larp::env::data_home(linux_env),
+            Self::Larp => larp::env::data_home(linux_env, dir),
             Self::Vodka => vodka::data_home(),
         }
     }
@@ -199,13 +206,21 @@ impl Runtime {
         log: &Path,
     ) -> Result<Child> {
         let mut plan = self.plan(dir, game_exe, entry, data)?;
-        if !plan.overlay.is_empty() {
+        if cfg!(windows) {
+            larp::prepare_windows(dir, game_exe, &plan.overlay)?;
+        } else if !plan.overlay.is_empty() {
             let kept = log.parent().unwrap_or(Path::new("."));
             let config = larp::env::write_overlay(kept, &plan.overlay)?;
             plan.env.push(("LARP_LINUX_CONFIG".to_owned(), config.display().to_string()));
         }
         let crash = plan.crash_log.as_deref();
         game::spawn(&plan.script, &plan.args, &plan.env, log, plan.gamemode, crash)
+    }
+
+    /// The log the game writes of its own, apart from the launch script's
+    /// output: only LARP's Windows package keeps one.
+    pub fn game_log(self, dir: &Path) -> Option<PathBuf> {
+        (cfg!(windows) && self == Self::Larp).then(|| dir.join(larp::GAME_LOG))
     }
 
     pub fn setup(

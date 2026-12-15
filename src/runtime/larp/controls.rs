@@ -1011,6 +1011,7 @@ mod tests {
         assert_eq!(sharing(&all, sprint), [(jump, 0x20)]);
     }
 
+    #[cfg(unix)]
     #[test]
     fn writing_to_disk_changes_one_line_and_keeps_the_mode() {
         use std::os::unix::fs::PermissionsExt as _;

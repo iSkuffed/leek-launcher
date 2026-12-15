@@ -4,7 +4,6 @@ use crate::{detect, host};
 use anyhow::{Context as _, Result};
 use std::{
     io::{Read as _, Seek as _, SeekFrom},
-    os::unix::process::CommandExt as _,
     path::{Path, PathBuf},
     process::{Child, Stdio},
 };
@@ -33,7 +32,9 @@ pub fn find_exe(home: &Path, hints: &[PathBuf]) -> Option<PathBuf> {
         return Some(exe);
     }
     let mut places = detect::places(home, 2, 3);
-    places.extend(STEAM.iter().map(|s| (home.join(s), 2)));
+    if cfg!(not(windows)) {
+        places.extend(STEAM.iter().map(|s| (home.join(s), 2)));
+    }
     let mut found = Vec::new();
     for (place, depth) in places {
         detect::walk(&place, depth, &mut |dir| {
@@ -49,7 +50,14 @@ pub fn find_exe(home: &Path, hints: &[PathBuf]) -> Option<PathBuf> {
     found.into_iter().next()
 }
 
+/// Only ever asked about GameMode, a Linux program.
+#[cfg(windows)]
+pub fn on_path(_name: &str) -> bool {
+    false
+}
+
 /// Whether `name` is an executable file in a `PATH` folder.
+#[cfg(unix)]
 pub fn on_path(name: &str) -> bool {
     if host::in_flatpak() {
         return host::host_has(name);
@@ -77,10 +85,14 @@ pub fn rotate_create(path: &Path) -> std::io::Result<std::fs::File> {
     std::fs::File::create(path)
 }
 
+/// The program that runs a runtime's script.
+pub const SHELL: &str = if cfg!(windows) { "powershell" } else { "bash" };
+
 /// Starts a script with its output going to `log`, and its stderr to
 /// `stderr` instead when given (rotated, see `rotate_create`). `gamemode`
 /// runs it under `gamemoderun`. It gets its own process group, so closing or
-/// interrupting the launcher leaves the game be.
+/// interrupting the launcher leaves the game be. On Windows the script is
+/// PowerShell, and no console window shows.
 pub fn spawn(
     script: &Path,
     args: &[&Path],
@@ -101,18 +113,29 @@ pub fn spawn(
     };
     let mut command = if gamemode {
         let mut command = host::command("gamemoderun", env);
-        command.arg("bash");
+        command.arg(SHELL);
         command
     } else {
-        host::command("bash", env)
+        host::command(SHELL, env)
     };
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt as _;
+        command.process_group(0);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        // CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
+        command.creation_flags(0x0800_0000 | 0x0000_0200);
+        command.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]);
+    }
     command
         .arg(script)
         .args(args)
         .stdin(Stdio::null())
         .stdout(out)
         .stderr(err)
-        .process_group(0)
         .spawn()
         .with_context(|| format!("starting {}", script.display()))
 }
@@ -147,7 +170,8 @@ pub fn tail(path: &Path, lines: usize) -> String {
     last.join("\n")
 }
 
-#[cfg(test)]
+// the scripts in these are bash
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

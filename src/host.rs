@@ -1,14 +1,9 @@
 //! Reaching the host from inside Flatpak, where the launch scripts, Proton and
 //! the game run. Outside Flatpak this is plain `std`.
 
-use std::{
-    collections::HashMap,
-    path::Path,
-    process::Command,
-    sync::{LazyLock, Mutex},
-    thread,
-    time::Duration,
-};
+#[cfg(not(windows))]
+use std::{collections::HashMap, sync::Mutex, thread, time::Duration};
+use std::{path::Path, process::Command, sync::LazyLock};
 
 static FLATPAK: LazyLock<bool> = LazyLock::new(|| Path::new("/.flatpak-info").exists());
 
@@ -35,8 +30,82 @@ pub fn command(program: &str, env: &[(String, String)]) -> Command {
     command
 }
 
+/// Opens a file or a web page with the program the system picks for it.
+pub fn open(what: impl AsRef<std::ffi::OsStr>) -> std::io::Result<()> {
+    let mut command = Command::new(if cfg!(windows) {
+        "rundll32"
+    } else {
+        "xdg-open"
+    });
+    if cfg!(windows) {
+        command.arg("url.dll,FileProtocolHandler");
+    }
+    command.arg(what).spawn().map(drop)
+}
+
+/// The names of the graphics adapters, in lower case, one to a line. Only
+/// Windows is asked; Linux reads `/sys`.
+#[cfg(not(windows))]
+pub fn gpu_names() -> &'static str {
+    ""
+}
+
+#[cfg(windows)]
+pub fn gpu_names() -> &'static str {
+    use windows_sys::Win32::Graphics::Gdi::{DISPLAY_DEVICEW, EnumDisplayDevicesW};
+    static NAMES: LazyLock<String> = LazyLock::new(|| {
+        let mut names = String::new();
+        // SAFETY: the struct is plain data with its size set, as the call asks
+        unsafe {
+            let mut device: DISPLAY_DEVICEW = std::mem::zeroed();
+            device.cb = size_of::<DISPLAY_DEVICEW>() as u32;
+            let mut n = 0;
+            while EnumDisplayDevicesW(std::ptr::null(), n, &mut device, 0) != 0 {
+                let name = device.DeviceString.split(|&c| c == 0).next().unwrap_or(&[]);
+                names.push_str(&String::from_utf16_lossy(name).to_lowercase());
+                names.push('\n');
+                n += 1;
+            }
+        }
+        names
+    });
+    &NAMES
+}
+
+/// Whether `test` matches the name of any running process.
+#[cfg(windows)]
+pub fn any_process(test: impl Fn(&[u8]) -> bool) -> bool {
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, INVALID_HANDLE_VALUE},
+        System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+            TH32CS_SNAPPROCESS,
+        },
+    };
+    // SAFETY: the snapshot is checked and closed, and the entry is plain data
+    // with its size set, as the calls ask
+    unsafe {
+        let all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if all == INVALID_HANDLE_VALUE {
+            return false;
+        }
+        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+        entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+        let mut found = false;
+        let mut more = Process32FirstW(all, &mut entry);
+        while more != 0 && !found {
+            let name = entry.szExeFile.split(|&c| c == 0).next().unwrap_or(&[]);
+            found = test(String::from_utf16_lossy(name).as_bytes());
+            more = Process32NextW(all, &mut entry);
+        }
+        CloseHandle(all);
+        found
+    }
+}
+
 /// Whether `test` matches the command line (arguments ending in NUL) of any
 /// process on the host. In Flatpak the answer can be a second old.
+#[cfg(not(windows))]
 pub fn any_process(test: impl Fn(&[u8]) -> bool) -> bool {
     if in_flatpak() {
         return HOST_PROCESSES
@@ -54,6 +123,7 @@ pub fn any_process(test: impl Fn(&[u8]) -> bool) -> bool {
 /// Every host process's command line, one to a line, looked up again each
 /// second from the first ask on: a look takes some 30 ms, too long to make the
 /// window wait for.
+#[cfg(not(windows))]
 static HOST_PROCESSES: LazyLock<Mutex<Vec<u8>>> = LazyLock::new(|| {
     thread::spawn(|| {
         loop {
@@ -69,6 +139,7 @@ static HOST_PROCESSES: LazyLock<Mutex<Vec<u8>>> = LazyLock::new(|| {
 
 /// The sandbox's `/proc` holds only the sandbox. `grep` ends each file's text
 /// with a newline, which keeps the processes apart.
+#[cfg(not(windows))]
 fn host_processes() -> Vec<u8> {
     command("sh", &[])
         .args(["-c", "exec grep -ahs '' /proc/[0-9]*/cmdline"])
@@ -79,6 +150,7 @@ fn host_processes() -> Vec<u8> {
 
 /// Whether the host has `name` on its `PATH`. Asked once per name, since the
 /// pages ask on every frame.
+#[cfg(not(windows))]
 pub(crate) fn host_has(name: &str) -> bool {
     static SEEN: LazyLock<Mutex<HashMap<String, bool>>> = LazyLock::new(Mutex::default);
     let Ok(mut seen) = SEEN.lock() else {
@@ -92,7 +164,7 @@ pub(crate) fn host_has(name: &str) -> bool {
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

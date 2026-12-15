@@ -99,7 +99,7 @@ fn has_dll(folder: &Path) -> bool {
 
 /// Where LARP keeps DLSS and FSR files: its data folder, then each build's `bin`.
 fn larp_dirs() -> Vec<PathBuf> {
-    let mut dirs = vec![env::data_home(&env::linux_env())];
+    let mut dirs = vec![env::data_home(&env::linux_env(None), None)];
     dirs.extend(larp::detect(&home()).into_iter().map(|d| d.join("bin")));
     dirs
 }
@@ -141,7 +141,8 @@ pub fn running() -> bool {
     host::any_process(|line| larp::runs(line, b"vodka.exe"))
 }
 
-#[cfg(test)]
+// the paths expected here are Linux ones
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

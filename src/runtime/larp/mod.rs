@@ -12,7 +12,7 @@ use crate::{
     net::{self, Asset},
     runtime::{self, Plan, Vars},
 };
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use std::{
     path::{Path, PathBuf},
     process::Child,
@@ -21,15 +21,41 @@ use std::{
 
 pub const REPO: &str = "larpcity/larp";
 
-/// The Linux package (NVIDIA and AMD alike; `run.sh` tells them apart). The
-/// other packages are Windows builds.
-pub fn is_linux_package(name: &str) -> bool {
-    name.ends_with("-linux-FULL.zip")
+/// The release file for this PC. On Linux one package serves every card
+/// (`run.sh` tells them apart); Windows has one for each maker.
+pub fn is_package(name: &str) -> bool {
+    if cfg!(windows) {
+        name.ends_with(windows_package(host::gpu_names()))
+    } else {
+        name.ends_with("-linux-FULL.zip")
+    }
 }
+
+/// How the Windows release file for these graphics adapters ends.
+fn windows_package(gpus: &str) -> &'static str {
+    if gpus.contains("nvidia") {
+        "-windows-FULL.zip"
+    } else if gpus.contains("amd") || gpus.contains("radeon") {
+        "-windows-amd-FULL.zip"
+    } else if gpus.contains(" arc") {
+        "-windows-arc-FULL.zip"
+    } else {
+        "-windows-FULL.zip"
+    }
+}
+
+/// What tells this platform's package apart.
+const SCRIPT: &str = if cfg!(windows) {
+    "bin/launch.ps1"
+} else {
+    "linux/run.sh"
+};
+/// Where Windows' `launch.ps1` writes the game's log.
+pub const GAME_LOG: &str = "logs/play.log";
 
 /// Whether `dir` is a LARP folder.
 pub fn is_dir(dir: &Path) -> bool {
-    dir.join("bin/larp.exe").is_file() && dir.join("linux/run.sh").is_file()
+    dir.join("bin/larp.exe").is_file() && dir.join(SCRIPT).is_file()
 }
 
 /// `dir` or the folder just inside it that is a LARP folder.
@@ -43,8 +69,14 @@ pub fn detect(home: &Path) -> Vec<PathBuf> {
     for (place, depth) in detect::places(home, 1, 2) {
         detect::walk(&place, depth, &mut |dir| {
             let hit = is_dir(dir);
+            // Windows' canonical form (\\?\C:\...) is one PowerShell cannot run from
+            let real = if cfg!(windows) {
+                std::path::absolute(dir)
+            } else {
+                dir.canonicalize()
+            };
             if hit
-                && let Ok(path) = dir.canonicalize()
+                && let Ok(path) = real
                 && let Ok(built) = path
                     .join("bin/larp.exe")
                     .metadata()
@@ -61,7 +93,8 @@ pub fn detect(home: &Path) -> Vec<PathBuf> {
 }
 
 /// Paths of the game that LARP's own files name: `LARP_GAME_EXE` in
-/// `linux.env`, then any `launch*.sh` in each of `dirs` or its `linux/`.
+/// `linux.env`, then any `launch*.sh` in each of `dirs` or its `linux/`. On
+/// Windows, the folder in `game-dir.txt`.
 pub fn game_hints(dirs: &[&Path], linux_env: &Vars, home: &Path) -> Vec<PathBuf> {
     let mut hints: Vec<PathBuf> = Vec::new();
     let mut add = |text: &str| {
@@ -71,10 +104,18 @@ pub fn game_hints(dirs: &[&Path], linux_env: &Vars, home: &Path) -> Vec<PathBuf>
             Some(rest) => format!("{home}/{rest}"),
             None => text,
         };
-        if text.starts_with('/') {
+        if Path::new(&text).has_root() {
             hints.push(text.into());
         }
     };
+    if cfg!(windows) {
+        for dir in dirs {
+            let text = std::fs::read_to_string(dir.join("game-dir.txt")).unwrap_or_default();
+            if let Some(line) = text.trim_start_matches('\u{feff}').lines().next() {
+                add(line.trim());
+            }
+        }
+    }
     if let Some(value) = linux_env.get("LARP_GAME_EXE") {
         add(value);
     }
@@ -109,9 +150,48 @@ pub fn install(asset: &Asset, root: &Path, progress: &mut dyn FnMut(u64)) -> Res
     runtime::install_into(asset, root, progress, is_dir, net::unzip)
 }
 
-/// The releases that have a Linux package, newest first.
+/// The releases that have a package for this PC, newest first.
 pub fn releases() -> Result<Vec<Asset>> {
-    net::releases(REPO, is_linux_package)
+    net::releases(REPO, is_package)
+}
+
+/// Windows' package keeps the saves, settings and shader cache inside its own
+/// folder, so a new version takes them from the one in use, with LARP's own
+/// script. Linux keeps them elsewhere: nothing to do there.
+pub fn carry_over(from: &Path, to: &Path, log: &Path) -> Result<()> {
+    let script = to.join("bin/update-from-old-folder.ps1");
+    let theirs = ["data", "cache", "game-dir.txt"]
+        .iter()
+        .any(|name| from.join(name).exists());
+    // a folder that has saves of its own is left as it is
+    let old = from != to && from.join("bin/larp.exe").is_file() && theirs;
+    if !cfg!(windows) || !old || !script.is_file() || to.join("data").exists() {
+        return Ok(());
+    }
+    let args = [Path::new("-From"), from, Path::new("-Yes")];
+    let status = game::spawn(&script, &args, &[], log, false, None)?.wait()?;
+    if !status.success() {
+        // there was no data\ before, so this is half of a copy; the script
+        // leaves the old one as it is
+        let _ = std::fs::remove_dir_all(to.join("data"));
+        anyhow::bail!("{}", game::tail(log, 3));
+    }
+    Ok(())
+}
+
+/// What Windows' `launch.ps1` reads at each start: the game's folder, the
+/// player's `user.env` with the launch options in it, and a fresh log.
+pub(crate) fn prepare_windows(dir: &Path, game_exe: &Path, vars: &Vars) -> Result<()> {
+    let folder = game_exe.parent().context("the game has no folder")?;
+    env::write_for_powershell(
+        &dir.join("game-dir.txt"),
+        &format!("{}\n", folder.display()),
+    )
+    .context("writing game-dir.txt")?;
+    env::write_user_env(dir, vars).context("user.env could not be changed; save it as UTF-8")?;
+    // or a start that fails early shows, and records, the run before
+    game::rotate_create(&dir.join(GAME_LOG)).context("starting a new log")?;
+    Ok(())
 }
 
 /// A build's own launch scripts, best first. `launch-gta6-larp.sh` knows the
@@ -121,6 +201,9 @@ const SCRIPTS: [&str; 2] = ["linux/launch-gta6-larp.sh", "linux/run.sh"];
 
 /// The script that starts the game in `dir`.
 pub fn launch_script(dir: &Path) -> PathBuf {
+    if cfg!(windows) {
+        return dir.join(SCRIPT);
+    }
     SCRIPTS
         .iter()
         .map(|script| dir.join(script))
@@ -141,8 +224,11 @@ pub fn plan<'a>(
     entry: &Entry,
     data: Option<&Path>,
 ) -> Plan<'a> {
-    let file = env::linux_env();
-    let home = data.map_or_else(|| env::data_home(&file), Path::to_owned);
+    if cfg!(windows) {
+        return plan_windows(dir, entry, data);
+    }
+    let file = env::linux_env(Some(dir));
+    let home = data.map_or_else(|| env::data_home(&file, Some(dir)), Path::to_owned);
     plan_with(dir, game_exe, entry, data, &file, &home, game::on_path("gamemoderun"))
 }
 
@@ -174,10 +260,30 @@ fn plan_with<'a>(
     }
 }
 
+/// Windows' `launch.ps1` takes no game path, and clears every `LARP_*` of its
+/// environment: what the game gets goes through `user.env`.
+fn plan_windows<'a>(dir: &Path, entry: &Entry, data: Option<&Path>) -> Plan<'a> {
+    let mut vars = env::launch_env(&entry.launch, &entry.custom, &Vars::new(), false, None);
+    vars.overlay.extend(vars.env);
+    if let Some(data) = data {
+        let data = data.join("data").display().to_string();
+        vars.overlay.insert("LARP_DATA_DIR".to_owned(), data);
+    }
+    Plan {
+        script: launch_script(dir),
+        args: Vec::new(),
+        env: Vec::new(),
+        overlay: vars.overlay,
+        gamemode: false,
+        // its stderr ends up in logs\play.log
+        crash_log: None,
+    }
+}
+
 /// LARP's first-time setup, `linux/setup.sh`. `data` is set when LARP's data
 /// folder is not the usual one.
 pub fn setup(dir: &Path, entry: &Entry, data: Option<&Path>, log: &Path) -> Result<Child> {
-    let env = environment(entry, &env::linux_env(), false, data).env;
+    let env = environment(entry, &env::linux_env(Some(dir)), false, data).env;
     game::spawn(&dir.join("linux/setup.sh"), &[], &env, log, false, None)
 }
 
@@ -207,6 +313,27 @@ pub(crate) fn runs(cmdline: &[u8], exe: &[u8]) -> bool {
 }
 
 #[cfg(test)]
+mod windows_tests {
+    use super::*;
+
+    #[test]
+    fn each_maker_of_card_gets_its_own_windows_package() {
+        for (gpus, end) in [
+            (
+                "nvidia geforce rtx 4070\namd radeon(tm) graphics\n",
+                "-windows-FULL.zip",
+            ),
+            ("amd radeon rx 6800\n", "-windows-amd-FULL.zip"),
+            ("intel(r) arc(tm) a770 graphics\n", "-windows-arc-FULL.zip"),
+            ("", "-windows-FULL.zip"),
+        ] {
+            assert_eq!(windows_package(gpus), end, "{gpus}");
+        }
+    }
+}
+
+// the fixtures are Linux packages
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::runtime::pick;

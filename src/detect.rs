@@ -33,5 +33,9 @@ pub fn walk(dir: &Path, depth: usize, found: &mut dyn FnMut(&Path) -> bool) {
 pub fn places(home: &Path, in_home: usize, in_places: usize) -> Vec<(PathBuf, usize)> {
     let mut all = vec![(home.to_owned(), in_home)];
     all.extend(PLACES.iter().map(|p| (home.join(p), in_places)));
+    if cfg!(windows) {
+        all.push((home.join("Documents"), in_places));
+        all.extend([r"C:\Games", r"D:\Games"].map(|p| (p.into(), in_places)));
+    }
     all
 }

@@ -2,6 +2,7 @@
 
 use super::{Action, App, Done, Job, MenuRow, PickFor, short};
 use crate::style::{Control, Event};
+use anyhow::Context as _;
 use launcher::{
     net::Asset,
     runtime::{
@@ -220,10 +221,24 @@ impl App {
         };
         let root = self.install_root();
         let runtime = self.config.runtime;
+        let from = self.config.entry().dir.clone();
+        let log = self.paths.state.join("carry-over.log");
         let done = self.start_job("Downloading", asset.size);
         self.background(move || {
             let mut progress = |n| done.store(n, Ordering::Relaxed);
-            let result = runtime.install(&asset, &root, &mut progress);
+            let result = runtime
+                .install(&asset, &root, &mut progress)
+                .and_then(|dir| {
+                    // the old folder stays in use when the saves did not come over
+                    if let Some(from) = &from
+                        && runtime == Runtime::Larp
+                    {
+                        larp::carry_over(from, &dir, &log).with_context(|| {
+                            format!("saves not copied, old folder kept. New: {}", short(&dir))
+                        })?;
+                    }
+                    Ok(dir)
+                });
             Done::Installed(result.map_err(|e| format!("{}: {e:#}", runtime.name())))
         });
     }
@@ -249,6 +264,8 @@ impl App {
         let name = self.config.runtime.name();
         let holds = if vodka {
             "vodka.exe and linux/run.sh"
+        } else if cfg!(windows) {
+            "bin/larp.exe and bin/launch.ps1"
         } else {
             "bin/larp.exe and linux/run.sh"
         };
@@ -314,7 +331,11 @@ impl App {
             Row::InstallDir,
             "Install to",
             button(short(&self.install_root()), "CHOOSE"),
-            "Where downloads are unpacked. Each version gets its own folder, so an update never writes over the one you have. Your saves and settings are kept elsewhere.",
+            if cfg!(windows) {
+                "Where downloads are unpacked. Each version gets its own folder, so an update never writes over the one you have. Your saves and settings are copied into the new one from the one in use."
+            } else {
+                "Where downloads are unpacked. Each version gets its own folder, so an update never writes over the one you have. Your saves and settings are kept elsewhere."
+            },
         );
 
         let download = match (&self.job, release) {
@@ -327,7 +348,8 @@ impl App {
             &format!("Download {name}"),
             download,
             &format!(
-                "Fetches the Linux package from github.com/{}, checks it against GitHub's SHA-256 and unpacks it.",
+                "Fetches the {} package from github.com/{}, checks it against GitHub's SHA-256 and unpacks it.",
+                if cfg!(windows) { "Windows" } else { "Linux" },
                 if vodka { vodka::REPO } else { larp::REPO }
             ),
         );
@@ -396,7 +418,11 @@ impl App {
 
         let mut rows = vec![larp];
         rows.extend(build);
-        rows.extend([game, channel, folder, download, setup]);
+        rows.extend([game, channel, folder, download]);
+        // LARP's Windows package needs no preparing
+        if !cfg!(windows) {
+            rows.push(setup);
+        }
         if !vodka {
             rows.push(vise_row);
         }
@@ -575,9 +601,12 @@ impl App {
             PickFor::GameExe => self.config.game_exe = Some(path),
             PickFor::InstallDir => self.config.entry_mut().install_dir = Some(path),
             PickFor::Setting(key) => {
+                let mut folder = path.display().to_string();
                 // LARP runs under Wine: the folder as its Z: drive sees it
-                let wine = format!("Z:{}", path.display().to_string().replace('/', "\\"));
-                self.write_setting(&key, &wine);
+                if !cfg!(windows) {
+                    folder = format!("Z:{}", folder.replace('/', "\\"));
+                }
+                self.write_setting(&key, &folder);
                 return;
             }
         }

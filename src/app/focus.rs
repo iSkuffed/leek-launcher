@@ -60,6 +60,8 @@ pub fn leaves_page(nav: Nav, control: Option<&Control>) -> bool {
 mod tests {
     use super::*;
 
+    // Windows has LARP only
+    #[cfg(unix)]
     #[test]
     fn the_sidebar_lists_pages_then_choosable_runtimes() {
         let items = items();

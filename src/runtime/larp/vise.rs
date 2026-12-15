@@ -209,7 +209,8 @@ pub fn set_script(bin: &Path, name: &str, enabled: bool) -> Result<()> {
 
 /// Where a bundle file goes, or `None` to leave it out.
 fn target(name: &Path, bin: &Path) -> Option<PathBuf> {
-    let text = name.to_str()?;
+    // Windows writes the parts apart with a backslash
+    let text: &str = &name.to_str()?.replace('\\', "/");
     let top = text.split('/').next()?;
     let wanted = matches!(
         top,

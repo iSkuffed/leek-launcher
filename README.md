@@ -115,6 +115,20 @@ Both put their file in `dist/`. Build folders go in `target/packaging/`, or in
   `~/.config/leek-launcher/` with the other builds, can see the whole file
   system, and leaves updating to Flatpak.
 
+## Windows
+
+    ISCC=path/to/ISCC.exe ./packaging/build-windows.sh   # needs cargo-xwin, zip, Inno Setup 6 or newer
+
+It puts the installer, a zip for the self-updater and `SHA256SUMS-windows` in
+`dist/`. The installer installs for the current user only. On Windows the
+launcher starts LARP's `bin\launch.ps1`: launch options go into the `user.env`
+in LARP's folder, between two comment lines, and the game's folder into
+`game-dir.txt`. Vodka, Proton and the other Linux settings are not shown.
+
+To update itself there, a release must also hold
+`leek-launcher-<version>-windows-x86_64.zip`, `SHA256SUMS-windows` and
+`SHA256SUMS-windows.minisig`.
+
 ## Credits and licence
 
 GPL-3.0-or-later. LARP is by the LARP Team. VISE is by
