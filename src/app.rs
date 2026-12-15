@@ -1166,29 +1166,48 @@ impl App {
                                     && self
                                         .collapsed_settings
                                         .contains(&(self.tab, group.to_owned()));
-                                let text = if self.page == Page::Settings {
-                                    format!(
-                                        "{}  {}",
-                                        if collapsed { "▶" } else { "▼" },
-                                        style::title_case(group)
-                                    )
-                                } else {
-                                    style::title_case(group)
-                                };
-                                let heading = ui.add(
-                                    egui::Label::new(
-                                        RichText::new(style::title_case(&text))
-                                            .font(style::head(18.0))
-                                            .color(style::TEXT),
-                                    )
-                                    .sense(
-                                        if self.page == Page::Settings {
-                                            Sense::click()
+                                let heading = ui
+                                    .horizontal(|ui| {
+                                        let heading =
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(style::title_case(group))
+                                                        .font(style::head(18.0))
+                                                        .color(style::TEXT),
+                                                )
+                                                .sense(if self.page == Page::Settings {
+                                                    Sense::click()
+                                                } else {
+                                                    Sense::hover()
+                                                }),
+                                            );
+                                        if self.page != Page::Settings {
+                                            return heading;
+                                        }
+                                        let (rect, arrow) = ui
+                                            .allocate_exact_size(vec2(12.0, 18.0), Sense::click());
+                                        let c = rect.center();
+                                        let points = if collapsed {
+                                            vec![
+                                                pos2(c.x - 3.0, c.y - 5.0),
+                                                pos2(c.x - 3.0, c.y + 5.0),
+                                                pos2(c.x + 4.0, c.y),
+                                            ]
                                         } else {
-                                            Sense::hover()
-                                        },
-                                    ),
-                                );
+                                            vec![
+                                                pos2(c.x - 5.0, c.y - 3.0),
+                                                pos2(c.x + 5.0, c.y - 3.0),
+                                                pos2(c.x, c.y + 4.0),
+                                            ]
+                                        };
+                                        ui.painter().add(egui::Shape::convex_polygon(
+                                            points,
+                                            style::TEXT,
+                                            egui::Stroke::NONE,
+                                        ));
+                                        heading.union(arrow)
+                                    })
+                                    .inner;
                                 if self.page == Page::Settings
                                     && heading
                                         .on_hover_text(if collapsed {
