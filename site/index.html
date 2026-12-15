@@ -147,7 +147,7 @@
 
 <section id="results" class="wrap" aria-labelledby="results-title">
   <h2 id="results-title">Community Results</h2>
-  <p class="intro">How the GTA VI runtimes and port builds are doing, from public numbers on other community sites. Each site counts and scores in its own way, so the lists are kept apart and never mixed.</p>
+  <p class="intro">How the GTA VI runtimes and port builds are doing, from public numbers on other community sites. Pick a source with the buttons, or look at all of them combined. Each site counts and scores in its own way, so a single source is the truest view.</p>
   <p class="status" id="results-status">Loading the numbers…</p>
   <div id="results-body"></div>
   <p class="key"><span class="dot on" aria-hidden="true"></span> Pink dot: a runtime that Leek Launcher supports. FPS is frames per second, and higher is smoother. Rating is the average of player reviews from 1 (worst) to 5 (best). Crash Reviews counts reviews that mention a crash.</p>
@@ -213,58 +213,130 @@
   })();
 </script>
 <script>
-  // Community Results: the numbers the leek-reports database keeps.
+  // Community Results: one table with a button per source and a combined view.
   // Names come from other sites, so they are only ever set as text.
   (async () => {
     const status = document.getElementById("results-status"), body = document.getElementById("results-body");
     const mine = /^(vodka|larpcity|larp)( v?[0-9.]+)?$/i;
     const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
     const num = (v, digits = 0) => v == null ? "–" : Number(v).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
-    function table(title, source, link, head, rows) {
-      const box = el("div"), h = el("h3"), a = el("a", source);
-      a.href = link;
-      h.append(title + " From ", a);
-      box.append(h);
-      const t = el("table", null, "board"), tr = t.createTHead().insertRow();
-      head.forEach((x, i) => { const th = el("th", x, i ? "n" : ""); th.scope = "col"; tr.append(th); });
-      const tb = t.createTBody();
-      for (const cells of rows) {
-        const r = tb.insertRow();
-        cells.forEach((c, i) => {
-          const td = r.insertCell();
-          if (i) td.className = "n";
-          else if (mine.test(c.split(" · ")[0])) {
-            const dot = el("span", null, "dot on");
-            dot.title = "A runtime that Leek Launcher supports";
-            td.append(dot);
-          }
-          td.append(document.createTextNode(c));
-        });
-      }
-      const wrap = el("div", null, "scroll");
-      wrap.append(t);
-      box.append(wrap);
-      body.append(box);
-    }
+    const mean = (xs) => { xs = xs.filter((x) => x != null); return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null; };
+    // "vodka 0.7.2" and "Vodka" are the same runner; "kelvaroq (private)" is "kelvaroq"
+    const key = (n) => n.toLowerCase().replace(/\(.*?\)/g, "").replace(/\bv?\d+(\.\d+)+\b/g, "").replace(/[^a-z0-9]/g, "");
+    const LIMIT = 12;
+
+    let data;
     try {
-      const d = await (await window.fetch("https://leek-reports.leeklauncher.workers.dev/v1/aggregates.json")).json();
-      const by = (s) => d.outside.filter((r) => r.source === s);
-      const vice = by("viceboard").filter((r) => r.runs >= 100).sort((a, b) => b.runs - a.runs);
-      const top = (s, n) => by(s).filter((r) => r.score != null).sort((a, b) => b.score - a.score).slice(0, n);
-      if (d.results.length) table("Reports", "Leek Launcher", "https://github.com/iSkuffed/leek-launcher",
-        ["Runtime And Graphics Card", "Runs", "Median FPS", "Slowest 1% FPS", "Crash Share"],
-        d.results.map((r) => [`${r.runtime === "larp" ? "LARP" : "Vodka"} · ${r.gpu}`, num(r.runs), num(r.fps_median, 1), num(r.fps_low_median, 1), Math.round(r.crash_rate * 100) + "%"]));
-      table("Runs And Reviews", "ViceBoard", "https://vice.kirbybirdies.com/", ["Runtime Or Build", "Runs", "Average FPS", "Rating", "Crash Reviews"],
-        vice.map((r) => [r.name, num(r.runs), num(r.fps, 1), num(r.rating, 1), num(r.crashes)]));
-      table("Build Scores", "BuildWatch VI", "https://buildwatch.online/", ["Build", "Score", "FPS"],
-        top("buildwatch", 8).map((r) => [r.name, num(r.score), num(r.fps, 1)]));
-      table("Build Scores", "PortWatch VI", "https://portwatch.online/", ["Build", "Score", "FPS", "Testers"],
-        top("portwatch", 8).map((r) => [r.name, num(r.score, 1), num(r.fps, 1), num(r.runs)]));
-      const day = (d.outside[0] || {}).day;
-      status.textContent = day ? `Numbers copied from those sites on ${day}.` : "";
+      data = await (await window.fetch("https://leek-reports.leeklauncher.workers.dev/v1/aggregates.json")).json();
     } catch {
       status.textContent = "The numbers could not be loaded right now. Try again later.";
+      return;
     }
+    const by = (s) => data.outside.filter((r) => r.source === s);
+    // one entry per runner per source: the one with the best score, then the most runs
+    const best = (rows) => {
+      const m = new Map();
+      for (const r of rows) {
+        const k = key(r.name), old = m.get(k);
+        if (!old || (r.score ?? 0) > (old.score ?? 0) || ((r.score ?? 0) === (old.score ?? 0) && (r.runs ?? 0) > (old.runs ?? 0))) m.set(k, r);
+      }
+      return m;
+    };
+    const vice = best(by("viceboard")), bw = best(by("buildwatch")), pw = best(by("portwatch"));
+    // our own numbers per runtime, weighted by runs, so they can join the combined view
+    const own = new Map();
+    for (const r of data.results) {
+      const k = r.runtime === "larp" ? "larpcity" : "vodka", o = own.get(k) || { runs: 0, fps: 0 };
+      o.runs += r.runs; o.fps += r.runs * r.fps_median; own.set(k, o);
+    }
+
+    const name = (k) => (vice.get(k) || pw.get(k) || bw.get(k)).name.replace(/\s*\(.*?\)/, "");
+    const combined = () => {
+      const keys = new Set([...vice.keys(), ...bw.keys(), ...pw.keys(), ...own.keys()]);
+      return [...keys].map((k) => {
+        const v = vice.get(k), b = bw.get(k), p = pw.get(k), o = own.get(k);
+        const seen = [v && "ViceBoard", b && "BuildWatch VI", p && "PortWatch VI", o && "Leek Launcher"].filter(Boolean);
+        return { name: v || p || b ? name(k) : k === "vodka" ? "Vodka" : "Larpcity", seen,
+          score: mean([b && b.score, p && p.score]), fps: mean([v && v.fps, b && b.fps, p && p.fps, o && o.fps / o.runs]),
+          rating: v && v.rating, crashes: v && v.crashes };
+      }).sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || b.seen.length - a.seen.length);
+    };
+
+    const views = [
+      { id: "all", label: "All Sources Combined",
+        head: ["Runtime Or Build", "Score", "FPS", "Rating", "Crash Reviews", "Seen On"], seen: true,
+        rows: () => combined().map((r) => [r.name, num(r.score), num(r.fps, 1), num(r.rating, 1), num(r.crashes), r.seen.join(", ")]),
+        note: "Combined: score is the average of BuildWatch VI and PortWatch VI, FPS is the average of every source that has one, and Seen On lists which sites know the runtime. Each site scores in its own way, so treat this as a rough guide." },
+      { id: "own", label: "Leek Launcher",
+        head: ["Runtime And Graphics Card", "Runs", "Median FPS", "Slowest 1% FPS", "Crash Share"],
+        rows: () => data.results.map((r) => [`${r.runtime === "larp" ? "LARP" : "Vodka"} · ${r.gpu}`, num(r.runs), num(r.fps_median, 1), num(r.fps_low_median, 1), Math.round(r.crash_rate * 100) + "%"]),
+        empty: "Not enough reports yet: a group appears once 5 runs agree. Reports come only from people who choose to share them.",
+        note: "Reports sent by Leek Launcher itself, grouped by runtime and graphics card. Median is the middle value. Slowest 1% FPS shows the worst stutters. Crash Share is the share of runs that crashed or did not start." },
+      { id: "viceboard", label: "ViceBoard", link: "https://vice.kirbybirdies.com/",
+        head: ["Runtime Or Build", "Runs", "Average FPS", "Rating", "Crash Reviews"],
+        rows: () => by("viceboard").filter((r) => r.runs >= 100).sort((a, b) => b.runs - a.runs).map((r) => [r.name, num(r.runs), num(r.fps, 1), num(r.rating, 1), num(r.crashes)]),
+        note: "Runs counted by ViceBoard (made for ViceLauncher users), only for runtimes with at least 100 runs." },
+      { id: "buildwatch", label: "BuildWatch VI", link: "https://buildwatch.online/",
+        head: ["Build", "Score", "FPS"],
+        rows: () => by("buildwatch").filter((r) => r.score != null).sort((a, b) => b.score - a.score).map((r) => [r.name, num(r.score), num(r.fps, 1)]),
+        note: "Build scores from BuildWatch VI." },
+      { id: "portwatch", label: "PortWatch VI", link: "https://portwatch.online/",
+        head: ["Build", "Score", "FPS", "Testers"],
+        rows: () => by("portwatch").filter((r) => r.score != null).sort((a, b) => b.score - a.score).map((r) => [r.name, num(r.score, 1), num(r.fps, 1), num(r.runs)]),
+        note: "Build scores from PortWatch VI." },
+    ];
+
+    let current = views[0], showAll = false;
+    const bar = el("div", null, "views"), box = el("div");
+    bar.setAttribute("role", "group");
+    bar.setAttribute("aria-label", "Source");
+    body.append(bar, box);
+
+    function draw() {
+      for (const b of bar.children) b.setAttribute("aria-pressed", String(b.dataset.id === current.id));
+      box.replaceChildren();
+      const rows = current.rows();
+      if (!rows.length) { box.append(el("p", current.empty || "No numbers for this source right now.", "status")); }
+      else {
+        const t = el("table", null, "board"), tr = t.createTHead().insertRow();
+        current.head.forEach((x, i) => { const th = el("th", x, i && i < current.head.length - (current.seen ? 1 : 0) ? "n" : ""); th.scope = "col"; tr.append(th); });
+        const tb = t.createTBody();
+        for (const cells of showAll ? rows : rows.slice(0, LIMIT)) {
+          const r = tb.insertRow();
+          cells.forEach((c, i) => {
+            const td = r.insertCell();
+            if (i && i < cells.length - (current.seen ? 1 : 0)) td.className = "n";
+            if (!i && mine.test(c.split(" · ")[0])) {
+              const dot = el("span", null, "dot on");
+              dot.title = "A runtime that Leek Launcher supports";
+              td.append(dot);
+            }
+            td.append(document.createTextNode(c));
+          });
+        }
+        const wrap = el("div", null, "scroll");
+        wrap.append(t);
+        box.append(wrap);
+        if (rows.length > LIMIT) {
+          const more = el("button", showAll ? "Show Fewer" : `Show All ${rows.length}`, "more");
+          more.addEventListener("click", () => { showAll = !showAll; draw(); });
+          box.append(more);
+        }
+      }
+      const note = el("p", null, "key");
+      note.append(current.note + " ");
+      if (current.link) { const a = el("a", "Open " + current.label); a.href = current.link; note.append(a, "."); }
+      box.append(note);
+    }
+    for (const v of views) {
+      const b = el("button", v.label);
+      b.type = "button"; b.dataset.id = v.id;
+      b.addEventListener("click", () => { current = v; showAll = false; draw(); });
+      bar.append(b);
+    }
+    draw();
+    const day = (data.outside[0] || {}).day;
+    status.textContent = day ? `Outside numbers copied on ${day}; Leek Launcher reports are live.` : "";
   })();
 </script>
 <script data-goatcounter="https://skuffedaf.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script>
