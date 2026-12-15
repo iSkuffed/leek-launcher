@@ -20,6 +20,9 @@ pub struct Config {
     pub launcher_music_volume: Option<u8>,
     /// The picture above the Play button.
     pub play_logo: PlayLogo,
+    /// Anonymous run reports: `None` until the player has answered, and then
+    /// what they answered. Nothing is sent unless it is `Some(true)`.
+    pub share_reports: Option<bool>,
     /// Last, as TOML writes tables after plain keys.
     pub runtimes: BTreeMap<Runtime, Entry>,
 }

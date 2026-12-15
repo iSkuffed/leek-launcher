@@ -35,6 +35,8 @@ pub(super) enum Row {
     UpdateCheck,
     UpdateOnStart,
     PlayLogo,
+    ShareReports,
+    ShowReport,
 }
 
 /// The releases lists, once asked for or read from the last run's cache.
@@ -479,6 +481,7 @@ impl App {
         logo_row.footnote = format!("Default: {}.", default.name());
         logo_row.can_reset = logo != default;
         rows.push(logo_row);
+        rows.extend(self.sharing_rows(&row));
         rows
     }
 
@@ -573,6 +576,8 @@ impl App {
                 self.config.update_check_off = !self.config.update_check_off;
                 self.save_config();
             }
+            (Row::ShareReports, event) => self.change_sharing(event),
+            (Row::ShowReport, Event::Activate) => self.show_report(false, None),
             (Row::ViseSwitch, _) => {
                 if let (Some(bin), Some(vise::State::Installed { enabled, .. })) =
                     (self.larp_bin(), self.vise_state())
