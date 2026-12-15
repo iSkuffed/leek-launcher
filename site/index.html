@@ -6,12 +6,19 @@
 <title>Leek Launcher: An Unofficial GTA VI PC Launcher For Linux And Windows</title>
 <meta name="description" content="Free, open-source GTA VI PC launcher for Linux and Windows (beta) with game-style menus for the LARP and Vodka runtimes: DLSS, FSR, XeSS, frame generation, Proton picker and run history, with no .txt or .ini editing.">
 <meta name="theme-color" content="#22102a">
-<meta property="og:title" content="Leek Launcher">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Leek Launcher">
+<meta property="og:url" content="https://iskuffed.github.io/leek-launcher/">
+<meta property="og:title" content="Leek Launcher: An Unofficial GTA VI PC Launcher">
 <meta property="og:description" content="An unofficial GTA VI PC launcher for Linux and Windows with game-style menus.">
 <meta property="og:image" content="https://iskuffed.github.io/leek-launcher/img/og.jpg">
+<meta property="og:image:alt" content="The Leek Launcher logo over a purple evening sky with palm trees">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Leek Launcher: An Unofficial GTA VI PC Launcher">
+<meta name="twitter:description" content="Game-style menus for the LARP and Vodka GTA VI runtimes on Linux and Windows. Free and open source.">
 <link rel="canonical" href="https://iskuffed.github.io/leek-launcher/">
 <script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "Leek Launcher", "alternateName": "LeekLauncher", "applicationCategory": "GameApplication", "operatingSystem": "Linux, Windows", "description": "A free, open-source, unofficial GTA VI PC launcher for Linux and Windows with game-style menus for the LARP (LarpCity) and Vodka runtimes: upscaler, frame generation, Proton version, game settings and run history without editing .txt or .ini files. The Windows version is a beta.", "url": "https://iskuffed.github.io/leek-launcher/", "downloadUrl": "https://github.com/iSkuffed/leek-launcher/releases", "softwareVersion": "0.9.0", "license": "https://www.gnu.org/licenses/gpl-3.0.html", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "codeRepository": "https://github.com/iSkuffed/leek-launcher"}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Is there a launcher for GTA VI on PC?", "acceptedAnswer": {"@type": "Answer", "text": "Rockstar has not released a PC version. Leek Launcher is for the community runtimes that run the console build on PC (LARP and Vodka), using a copy of the game you own."}}, {"@type": "Question", "name": "Which runtimes does it support?", "acceptedAnswer": {"@type": "Answer", "text": "LARP (LarpCity), which is the main one, and Vodka, which is experimental. Both can be installed and updated from inside the launcher, and you pick the one to use in the sidebar."}}, {"@type": "Question", "name": "Does it work on Linux?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. It is an AppImage or a Flatpak. You also need Proton and umu-launcher, which runs Proton outside Steam."}}, {"@type": "Question", "name": "Does it work on Windows?", "acceptedAnswer": {"@type": "Answer", "text": "There is a beta installer. It needs testers, so please report problems."}}, {"@type": "Question", "name": "Can I change settings without editing files?", "acceptedAnswer": {"@type": "Answer", "text": "That is what it is for. Game Settings come from LARP's own settings.ini with its comments as explanations, and Launch Options (upscaler, frame generation, DLSS preset, Reflex, frame cap, Proton version) are plain words and toggles."}}, {"@type": "Question", "name": "Which port builds are worth trying?", "acceptedAnswer": {"@type": "Answer", "text": "The Port Watch page lists GTA VI port builds and news from PortWatch VI and a second ranking from BuildWatch VI, read once an hour. They score builds differently, so the lists are shown apart. The Community Results section on this page shows public numbers from those sites and ViceBoard."}}]}</script>
 <link rel="icon" href="img/icon.png">
 <link rel="stylesheet" href="site.css">
 </head>
@@ -24,7 +31,9 @@
     <a href="#screens">Look Around</a>
     <a href="#features">What It Does</a>
     <a href="#runtimes">Runtimes</a>
+    <a href="#results">Community Results</a>
     <a href="#downloads">Downloads</a>
+    <a href="#questions">Questions</a>
   </nav>
   <div class="wrap pitch">
     <img class="logo" src="img/logo.webp" width="612" height="278" alt="Leek Launcher">
@@ -136,6 +145,14 @@
   </ul>
 </section>
 
+<section id="results" class="wrap" aria-labelledby="results-title">
+  <h2 id="results-title">Community Results</h2>
+  <p class="intro">How the GTA VI runtimes and port builds are doing, from public numbers on other community sites. Each site counts and scores in its own way, so the lists are kept apart and never mixed.</p>
+  <p class="status" id="results-status">Loading the numbers…</p>
+  <div id="results-body"></div>
+  <p class="key"><span class="dot on" aria-hidden="true"></span> Pink dot: a runtime that Leek Launcher supports. FPS is frames per second, and higher is smoother. Rating is the average of player reviews from 1 (worst) to 5 (best). Crash Reviews counts reviews that mention a crash.</p>
+</section>
+
 <section id="downloads" class="wrap" aria-labelledby="downloads-title">
   <h2 id="downloads-title">Downloads</h2>
   <p class="intro">Version 0.9.0. On Linux, pick the AppImage or the Flatpak: both are the same launcher. On Windows, use the installer, which is a beta.</p>
@@ -157,6 +174,17 @@
     <li>On Linux, Proton (Valve's tool for running Windows programs) and umu-launcher, which runs Proton outside Steam.</li>
   </ul>
 </section>
+<section id="questions" class="wrap" aria-labelledby="questions-title">
+  <h2 id="questions-title">Questions</h2>
+  <dl class="rows">
+    <div><dt>Is there a launcher for GTA VI on PC?</dt><dd>Rockstar has not released a PC version. Leek Launcher is for the community runtimes that run the console build on PC (LARP and Vodka), using a copy of the game you own.</dd></div>
+    <div><dt>Which runtimes does it support?</dt><dd>LARP (LarpCity), which is the main one, and Vodka, which is experimental. Both can be installed and updated from inside the launcher, and you pick the one to use in the sidebar.</dd></div>
+    <div><dt>Does it work on Linux?</dt><dd>Yes. It is an AppImage or a Flatpak. You also need Proton and umu-launcher, which runs Proton outside Steam.</dd></div>
+    <div><dt>Does it work on Windows?</dt><dd>There is a beta installer. It needs testers, so please report problems.</dd></div>
+    <div><dt>Can I change settings without editing files?</dt><dd>That is what it is for. Game Settings come from LARP's own settings.ini with its comments as explanations, and Launch Options (upscaler, frame generation, DLSS preset, Reflex, frame cap, Proton version) are plain words and toggles.</dd></div>
+    <div><dt>Which port builds are worth trying?</dt><dd>The Port Watch page lists GTA VI port builds and news from PortWatch VI and a second ranking from BuildWatch VI, read once an hour. They score builds differently, so the lists are shown apart. The Community Results section on this page shows public numbers from those sites and ViceBoard.</dd></div>
+  </dl>
+</section>
 </main>
 
 <footer>
@@ -164,6 +192,7 @@
     <p>Leek Launcher is unofficial. It is not affiliated with, or endorsed by, Rockstar Games, Take-Two Interactive, CyberLeek or any runtime project. Grand Theft Auto and GTA are trademarks of Take-Two Interactive. It ships no game files, and each runtime is made by its own team.</p>
     <p>Free software under the GNU General Public License, version 3 or later. Headings are set in Bebas Neue (<a href="fonts/BebasNeue-OFL.txt">SIL Open Font License</a>).</p>
     <p>Made by <a href="https://github.com/iSkuffed">iSkuffed</a>.</p>
+    <p>The Community Results section shows public numbers from <a href="https://vice.kirbybirdies.com/">ViceBoard</a>, <a href="https://buildwatch.online/">BuildWatch VI</a> and <a href="https://portwatch.online/">PortWatch VI</a>, which belong to their makers.</p>
     <p>This page counts visits with <a href="https://www.goatcounter.com/">GoatCounter</a>: no cookies, no personal data. The app sends no statistics about you.</p>
   </div>
 </footer>
@@ -181,6 +210,61 @@
     clip.addEventListener("play", label);
     clip.addEventListener("pause", label);
     label();
+  })();
+</script>
+<script>
+  // Community Results: the numbers the leek-reports database keeps.
+  // Names come from other sites, so they are only ever set as text.
+  (async () => {
+    const status = document.getElementById("results-status"), body = document.getElementById("results-body");
+    const mine = /^(vodka|larpcity|larp)( v?[0-9.]+)?$/i;
+    const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+    const num = (v, digits = 0) => v == null ? "–" : Number(v).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+    function table(title, source, link, head, rows) {
+      const box = el("div"), h = el("h3"), a = el("a", source);
+      a.href = link;
+      h.append(title + " From ", a);
+      box.append(h);
+      const t = el("table", null, "board"), tr = t.createTHead().insertRow();
+      head.forEach((x, i) => { const th = el("th", x, i ? "n" : ""); th.scope = "col"; tr.append(th); });
+      const tb = t.createTBody();
+      for (const cells of rows) {
+        const r = tb.insertRow();
+        cells.forEach((c, i) => {
+          const td = r.insertCell();
+          if (i) td.className = "n";
+          else if (mine.test(c.split(" · ")[0])) {
+            const dot = el("span", null, "dot on");
+            dot.title = "A runtime that Leek Launcher supports";
+            td.append(dot);
+          }
+          td.append(document.createTextNode(c));
+        });
+      }
+      const wrap = el("div", null, "scroll");
+      wrap.append(t);
+      box.append(wrap);
+      body.append(box);
+    }
+    try {
+      const d = await (await window.fetch("https://leek-reports.leeklauncher.workers.dev/v1/aggregates.json")).json();
+      const by = (s) => d.outside.filter((r) => r.source === s);
+      const vice = by("viceboard").filter((r) => r.runs >= 100).sort((a, b) => b.runs - a.runs);
+      const top = (s, n) => by(s).filter((r) => r.score != null).sort((a, b) => b.score - a.score).slice(0, n);
+      if (d.results.length) table("Reports", "Leek Launcher", "https://github.com/iSkuffed/leek-launcher",
+        ["Runtime And Graphics Card", "Runs", "Median FPS", "Slowest 1% FPS", "Crash Share"],
+        d.results.map((r) => [`${r.runtime === "larp" ? "LARP" : "Vodka"} · ${r.gpu}`, num(r.runs), num(r.fps_median, 1), num(r.fps_low_median, 1), Math.round(r.crash_rate * 100) + "%"]));
+      table("Runs And Reviews", "ViceBoard", "https://vice.kirbybirdies.com/", ["Runtime Or Build", "Runs", "Average FPS", "Rating", "Crash Reviews"],
+        vice.map((r) => [r.name, num(r.runs), num(r.fps, 1), num(r.rating, 1), num(r.crashes)]));
+      table("Build Scores", "BuildWatch VI", "https://buildwatch.online/", ["Build", "Score", "FPS"],
+        top("buildwatch", 8).map((r) => [r.name, num(r.score), num(r.fps, 1)]));
+      table("Build Scores", "PortWatch VI", "https://portwatch.online/", ["Build", "Score", "FPS", "Testers"],
+        top("portwatch", 8).map((r) => [r.name, num(r.score, 1), num(r.fps, 1), num(r.runs)]));
+      const day = (d.outside[0] || {}).day;
+      status.textContent = day ? `Numbers copied from those sites on ${day}.` : "";
+    } catch {
+      status.textContent = "The numbers could not be loaded right now. Try again later.";
+    }
   })();
 </script>
 <script data-goatcounter="https://skuffedaf.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script>

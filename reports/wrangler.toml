@@ -1,0 +1,11 @@
+# Leek Launcher's run-report collector: a Cloudflare Worker and a D1 database.
+# Create the database once with `npx wrangler d1 create leek-reports`, put its id below,
+# then `npx wrangler d1 execute leek-reports --remote --file=schema.sql` and `npx wrangler deploy`.
+name = "leek-reports"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "leek-reports"
+database_id = "0628ae30-e08a-4afe-804f-d914faf3656a"
