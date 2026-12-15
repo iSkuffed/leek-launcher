@@ -1,4 +1,5 @@
 import { check, aggregate } from "./reports.js";
+import { refreshOutside } from "./sources.js";
 
 const json = (body, status = 200, extra = {}) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "access-control-allow-origin": "*", ...extra } });
@@ -31,5 +32,9 @@ export default {
       return json({ ok: true }, 201);
     }
     return json({ error: "not found" }, 404);
+  },
+  // once a day (wrangler.toml): copy other sites' public numbers into outside_results
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(refreshOutside(env.DB));
   },
 };

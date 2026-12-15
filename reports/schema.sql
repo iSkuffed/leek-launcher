@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS reports (
 );
 CREATE INDEX IF NOT EXISTS reports_day ON reports (day);
 
--- Public numbers from other sites, one snapshot per source per day. Never mixed into `reports`.
+-- Public numbers from other sites, one snapshot per source per day, copied by the Worker's daily cron (src/sources.js). Never mixed into `reports`.
 CREATE TABLE IF NOT EXISTS outside_results (
   source TEXT NOT NULL,   -- viceboard | buildwatch | portwatch
   day TEXT NOT NULL,

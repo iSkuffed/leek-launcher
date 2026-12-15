@@ -9,3 +9,7 @@ compatibility_date = "2026-12-01"
 binding = "DB"
 database_name = "leek-reports"
 database_id = "0628ae30-e08a-4afe-804f-d914faf3656a"
+
+# Every day at 04:17 UTC: copy ViceBoard, BuildWatch VI and PortWatch VI's public numbers into outside_results.
+[triggers]
+crons = ["17 4 * * *"]
