@@ -1,0 +1,117 @@
+@font-face { font-family: "Bebas Neue"; src: url(fonts/BebasNeue-Regular.ttf) format("truetype"); font-display: swap; }
+
+/* the launcher's own colours (src/style.rs) */
+:root {
+  --plum: #22102a;
+  --ink: #24112c;
+  --pink: #ff4fa3;
+  --text: #f4eef6;
+  --dim: #cab4d2;
+  --row: rgba(255, 255, 255, .07);
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+body { margin: 0; background: var(--plum); color: var(--text); font: 400 1.0625rem/1.6 Ubuntu, system-ui, sans-serif; }
+img { max-width: 100%; height: auto; display: block; }
+a { color: var(--pink); text-underline-offset: 3px; }
+a:focus-visible, label:focus-visible { outline: 3px solid var(--pink); outline-offset: 3px; }
+h1, h2, h3, dt, nav, .button, .tabs, .runtimes strong { font-family: "Bebas Neue", Impact, sans-serif; font-weight: 400; letter-spacing: .01em; }
+h1, h2, h3 { line-height: 1; margin: 0; text-wrap: balance; }
+h1 { font-size: clamp(2.8rem, 6.4vw, 5rem); max-width: 12em; }
+h2 { font-size: clamp(2.4rem, 5vw, 3.4rem); padding-bottom: .3rem; border-bottom: 2px solid var(--pink); margin-bottom: 1.4rem; }
+h3 { font-size: 1.8rem; margin: 2.6rem 0 .6rem; }
+.wrap { width: min(1120px, 100% - 2.5rem); margin-inline: auto; }
+section { padding-top: 5rem; }
+.intro { max-width: 40em; margin: 0 0 1.6rem; color: var(--dim); }
+
+/* hero: the app's evening sky, palms bottom right */
+.hero {
+  background: linear-gradient(90deg, rgba(34, 16, 42, .72), rgba(34, 16, 42, .1) 75%), url(img/sky.webp) right bottom / cover;
+}
+nav { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .2rem 1.8rem; padding: 1.1rem max(1.25rem, (100% - 1120px) / 2); font-size: 1.35rem; }
+nav a { color: var(--text); text-decoration: none; border-bottom: 3px solid transparent; }
+nav a:hover { border-color: var(--pink); }
+.pitch { padding: 1.5rem 0 6rem; }
+.logo { width: min(480px, 92%); margin: 0 0 1.6rem -.4rem; }
+.lede { font-size: 1.2rem; max-width: 33em; margin: 1.2rem 0 1.8rem; }
+.fine { color: var(--text); font-size: .92rem; margin: 1.4rem 0 0; max-width: 34em; }
+
+/* the app's big white button, and its disabled look */
+.actions { display: flex; flex-wrap: wrap; gap: 1rem; }
+.button { display: inline-block; font-size: 1.9rem; line-height: 1; padding: .8rem 2rem .65rem; border-radius: 6px; text-decoration: none; text-align: center; }
+a.button { background: #f0eaf2; color: var(--ink); box-shadow: 5px 6px 0 rgba(0, 0, 0, .28); }
+a.button:hover { background: #fff; outline: 3px solid var(--pink); }
+.button.soon { background: rgba(255, 255, 255, .16); border: 2px dashed rgba(255, 255, 255, .5); color: var(--text); }
+
+/* screenshots, switched like the app's pages */
+.app > input { position: absolute; opacity: 0; pointer-events: none; }
+.tabs { display: flex; flex-wrap: wrap; gap: .2rem 1.8rem; font-size: 1.6rem; margin-bottom: 1rem; }
+.tabs label { cursor: pointer; color: var(--dim); border-bottom: 3px solid transparent; }
+.tabs label:hover { color: var(--text); }
+.window { position: relative; }
+figure { display: none; margin: 0; }
+figcaption { color: var(--dim); margin-top: .8rem; max-width: 46em; }
+
+#p-settings:checked ~ .window .settings,
+#p-options:checked ~ .window .options,
+#p-controls:checked ~ .window .controls,
+#p-install:checked ~ .window .install { display: block; }
+
+#p-settings:checked ~ .tabs [for="p-settings"],
+#p-options:checked ~ .tabs [for="p-options"],
+#p-controls:checked ~ .tabs [for="p-controls"],
+#p-install:checked ~ .tabs [for="p-install"] { color: var(--text); border-color: var(--pink); }
+
+#p-settings:focus-visible ~ .tabs [for="p-settings"],
+#p-options:focus-visible ~ .tabs [for="p-options"],
+#p-controls:focus-visible ~ .tabs [for="p-controls"],
+#p-install:focus-visible ~ .tabs [for="p-install"] { outline: 3px solid var(--pink); outline-offset: 4px; }
+
+/* over the sidebar rows in the picture (1600×1018) */
+.hotspots { position: absolute; top: 0; left: 0; width: 100%; aspect-ratio: 1600 / 1018; pointer-events: none; }
+.hotspots label { position: absolute; left: 0; width: 18.4%; height: 5.3%; cursor: pointer; pointer-events: auto; }
+.hotspots label:hover { background: rgba(255, 255, 255, .18); }
+.hotspots [for="p-settings"] { top: 18.3%; }
+.hotspots [for="p-options"] { top: 23.7%; }
+.hotspots [for="p-controls"] { top: 29.1%; }
+.hotspots [for="p-install"] { top: 34.5%; }
+
+/* rows like the launcher's menu */
+.rows { margin: 0; display: grid; gap: 3px; }
+.rows div { display: grid; grid-template-columns: 14rem 1fr; gap: 1.5rem; align-items: baseline; background: var(--row); padding: .8rem 1.1rem; }
+.rows dt { font-size: 1.6rem; line-height: 1.2; }
+.rows dd { margin: 0; color: var(--dim); }
+
+.runtimes { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
+.runtimes li { display: grid; grid-template-columns: 1rem 7rem 1fr; gap: 1rem; align-items: center; background: var(--row); padding: .8rem 1.1rem; }
+.runtimes strong { font-size: 2rem; line-height: 1; }
+.dot { width: .7rem; height: .7rem; border-radius: 50%; border: 2px solid var(--dim); }
+.dot.on { background: var(--pink); border-color: var(--pink); }
+
+.needs { padding-left: 1.2rem; margin: 0; color: var(--dim); }
+.needs li::marker { color: var(--pink); }
+
+.narrow { display: none; }
+
+footer { margin-top: 6rem; padding: 2rem 0 2.5rem; background: #1a0c20; color: var(--dim); font-size: .9rem; }
+footer p { max-width: 55em; margin: .5rem 0; }
+
+@media (max-width: 700px) {
+  .hero { background: linear-gradient(rgba(34, 16, 42, .55), rgba(34, 16, 42, .35)), url(img/sky.webp) 85% bottom / cover; }
+  nav { justify-content: center; font-size: 1.15rem; gap: .2rem .95rem; }
+  .pitch { padding: .5rem 0 3.5rem; }
+  .logo { margin-inline: auto; }
+  section { padding-top: 3.5rem; }
+  .actions .button { flex: 1 1 100%; }
+  .button { font-size: 1.6rem; }
+  .tabs { display: grid; grid-template-columns: auto auto; justify-content: start; font-size: 1.4rem; gap: .2rem 2rem; }
+  .tabs label { justify-self: start; }
+  .narrow { display: inline; }
+  .hotspots, .wide { display: none; } /* the phone picture has no sidebar */
+  .rows div { grid-template-columns: 1fr; gap: .2rem; }
+  .runtimes li { grid-template-columns: 1rem 1fr; row-gap: .2rem; }
+  .runtimes li > span:last-child { grid-column: 2; color: var(--dim); }
+}
