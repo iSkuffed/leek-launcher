@@ -235,6 +235,7 @@ pub enum Icon {
     Help,
     Speaker,
     Muted,
+    Search,
 }
 
 impl Icon {
@@ -249,6 +250,7 @@ impl Icon {
             Self::Help => include_bytes!("../assets/icons/help.png"),
             Self::Speaker => include_bytes!("../assets/icons/speaker.png"),
             Self::Muted => include_bytes!("../assets/icons/muted.png"),
+            Self::Search => include_bytes!("../assets/icons/search.png"),
         }
     }
 }
@@ -265,7 +267,15 @@ pub fn icon(painter: &Painter, icon: Icon, center: Pos2, size: f32, tint: Color3
             ctx.data_mut(|d| d.insert_temp(id, texture.clone()));
             texture
         });
-    let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    let whole = if matches!(icon, Icon::Search) {
+        // The supplied icon has transparent margins; frame the magnifying glass.
+        Rect::from_min_max(
+            pos2(510.0 / 1536.0, 250.0 / 1024.0),
+            pos2(1020.0 / 1536.0, 760.0 / 1024.0),
+        )
+    } else {
+        Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0))
+    };
     painter.image(
         texture.id(),
         Rect::from_center_size(center, vec2(size, size)),

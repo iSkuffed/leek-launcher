@@ -1077,18 +1077,36 @@ impl App {
             let mut advance = false;
             ui.horizontal(|ui| {
                 let search = Frame::new()
-                    .fill(style::PLUM.gamma_multiply(0.55))
+                    .fill(egui::Color32::from_black_alpha(20))
                     .stroke(egui::Stroke::new(1.0_f32, style::DIM.gamma_multiply(0.65)))
+                    .corner_radius(6.0)
                     .inner_margin(Margin::symmetric(9, 5))
                     .show(ui, |ui| {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.settings_search)
-                                .id(egui::Id::new("settings-search"))
-                                .font(style::body(16.0))
-                                .desired_width(200.0)
-                                .frame(false)
-                                .hint_text("Search Settings"),
-                        )
+                        ui.horizontal(|ui| {
+                            let (rect, icon) =
+                                ui.allocate_exact_size(vec2(18.0, 20.0), Sense::click());
+                            style::icon(
+                                ui.painter(),
+                                Icon::Search,
+                                rect.center(),
+                                18.0,
+                                style::TEXT,
+                            );
+                            if icon.on_hover_text("Search Settings").clicked() {
+                                ui.memory_mut(|memory| {
+                                    memory.request_focus(egui::Id::new("settings-search"))
+                                });
+                            }
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.settings_search)
+                                    .id(egui::Id::new("settings-search"))
+                                    .font(style::body(16.0))
+                                    .desired_width(174.0)
+                                    .frame(false),
+                            )
+                            .on_hover_text("Search Settings")
+                        })
+                        .inner
                     })
                     .inner;
                 search_changed = search.changed();
