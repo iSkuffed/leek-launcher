@@ -263,7 +263,6 @@ impl App {
                     }
                     ui.add_space(14.0);
                     ui.label(RichText::new(self.status()).size(15.0));
-                    self.music_control(ui);
                 },
             );
             ui.add_space(24.0);
@@ -294,8 +293,7 @@ impl App {
                         })
                         .inner
                     });
-                    ui.add(egui::Label::new(RichText::new(&value).size(14.0)).truncate())
-                        .on_hover_text(value);
+                    ui.add(egui::Label::new(RichText::new(value).size(14.0)).truncate());
                 });
             };
             let path = |p: &Option<PathBuf>| p.as_deref().map_or("Not Set".to_owned(), short);

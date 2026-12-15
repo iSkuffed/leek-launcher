@@ -15,7 +15,7 @@ pub struct Config {
     /// The game is the same whatever runs it.
     pub game_exe: Option<PathBuf>,
     pub update_check_off: bool,
-    /// On when the release provides a music source, unless muted in Play.
+    /// On when the release provides a music source, unless muted with the speaker in the title bar.
     pub launcher_music: Option<bool>,
     pub launcher_music_volume: Option<u8>,
     /// Last, as TOML writes tables after plain keys.

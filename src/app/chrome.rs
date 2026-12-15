@@ -16,7 +16,7 @@ pub const HEADROOM: f32 = 14.0;
 pub const MIN_SIZE: [f32; 2] = [980.0, 620.0 + HEADROOM];
 /// The strip along the top that moves the window; the buttons are as tall.
 pub const BAR: f32 = 32.0;
-const BUTTON: egui::Vec2 = vec2(46.0, BAR);
+pub const BUTTON: egui::Vec2 = vec2(46.0, BAR);
 const EDGE: f32 = 6.0;
 
 #[derive(Default)]

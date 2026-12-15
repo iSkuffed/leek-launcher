@@ -209,6 +209,65 @@ pub fn sk_logo(ctx: &egui::Context) -> TextureHandle {
     logo_picture(ctx, "sk-logo", include_bytes!("../assets/sk-logo.png"))
 }
 
+/// The drawn icons: white shapes, tinted where they are drawn.
+#[derive(Clone, Copy)]
+pub enum Icon {
+    Settings,
+    Options,
+    Controls,
+    Install,
+    History,
+    Help,
+    Speaker,
+    Muted,
+}
+
+impl Icon {
+    fn file(self) -> &'static [u8] {
+        match self {
+            Self::Settings => include_bytes!("../assets/icons/settings.png"),
+            Self::Options => include_bytes!("../assets/icons/options.png"),
+            Self::Controls => include_bytes!("../assets/icons/controls.png"),
+            Self::Install => include_bytes!("../assets/icons/install.png"),
+            Self::History => include_bytes!("../assets/icons/history.png"),
+            Self::Help => include_bytes!("../assets/icons/help.png"),
+            Self::Speaker => include_bytes!("../assets/icons/speaker.png"),
+            Self::Muted => include_bytes!("../assets/icons/muted.png"),
+        }
+    }
+}
+
+/// One icon, `size` square around `center`.
+pub fn icon(painter: &Painter, icon: Icon, center: Pos2, size: f32, tint: Color32) {
+    let ctx = painter.ctx();
+    let id = egui::Id::new(("icon", icon as u8));
+    // loaded on first use and kept with the context
+    let texture = ctx
+        .data(|d| d.get_temp::<TextureHandle>(id))
+        .unwrap_or_else(|| {
+            let texture = logo_picture(ctx, &format!("icon-{}", icon as u8), icon.file());
+            ctx.data_mut(|d| d.insert_temp(id, texture.clone()));
+            texture
+        });
+    let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    painter.image(
+        texture.id(),
+        Rect::from_center_size(center, vec2(size, size)),
+        whole,
+        tint,
+    );
+}
+
+/// A question mark whose tooltip is `text`.
+pub fn help(ui: &Ui, center: Pos2, id: egui::Id, text: &str, tint: Color32) {
+    let rect = Rect::from_center_size(center, vec2(16.0, 16.0));
+    let response = ui.interact(rect, id, Sense::hover());
+    let size = if response.hovered() { 16.0 } else { 14.0 };
+    icon(ui.painter(), Icon::Help, center, size, tint);
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, text));
+    response.on_hover_text(text);
+}
+
 /// The author's parody game logo.
 pub const GAME_LOGO: &[u8] = include_bytes!("../assets/game-logo.png");
 
@@ -346,10 +405,13 @@ pub fn row(
         label_width,
     );
     if flag {
-        let dot = Rect::from_center_size(pos2(drawn.right() + 9.0, middle), vec2(14.0, 14.0));
-        painter.circle_filled(dot.center(), 3.5, PINK);
-        ui.interact(dot, ui.id().with((&label, "row-flag")), Sense::hover())
-            .on_hover_text("This row has a warning or key conflict. Read its notes on the right.");
+        help(
+            ui,
+            pos2(drawn.right() + 12.0, middle),
+            ui.id().with((&label, "row-flag")),
+            "This row has a warning or key conflict. Read its notes on the right.",
+            if selected { INK } else { PINK },
+        );
     }
 
     let area = Rect::from_min_max(
@@ -555,8 +617,13 @@ pub fn row(
                     color,
                     50.0,
                 );
-                ui.interact(marker, ui.id().with((&label, "shared-key")), Sense::hover())
-                    .on_hover_text("Pink key caps and this label mark a key that is also assigned to another action.");
+                help(
+                    ui,
+                    pos2(marker.left() - 10.0, middle),
+                    ui.id().with((&label, "shared-key")),
+                    "Pink key caps and this label mark a key that is also assigned to another action.",
+                    color,
+                );
             }
             if response.clicked() && event.is_none() {
                 event = Some(Event::Activate);

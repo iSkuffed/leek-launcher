@@ -211,8 +211,8 @@ impl App {
                 let cell = |ui: &mut egui::Ui, text: String, color: egui::Color32, width: f32| {
                     ui.scope(|ui| {
                         ui.set_max_width(width);
-                        ui.add(egui::Label::new(RichText::new(&text).size(13.5).color(color)).truncate())
-                            .on_hover_text(text);
+                        // egui shows the whole text on hover when this is cut off
+                        ui.add(egui::Label::new(RichText::new(text).size(13.5).color(color)).truncate());
                     });
                 };
                 egui::Grid::new("run-figures")
@@ -227,8 +227,13 @@ impl App {
                         }
                         let figures: Vec<_> = columns.iter().map(|r| facts(r)).collect();
                         for (row, (name, _, meaning)) in figures[0].iter().enumerate() {
-                            ui.label(RichText::new(*name).size(13.0).color(style::DIM))
-                                .on_hover_text(*meaning);
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(*name).size(13.0).color(style::DIM));
+                                let (at, _) =
+                                    ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+                                let id = ui.id().with(("help", *name));
+                                style::help(ui, at.center(), id, meaning, style::DIM);
+                            });
                             for figure in &figures {
                                 cell(ui, figure[row].1.clone(), style::TEXT, width);
                             }

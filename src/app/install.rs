@@ -33,7 +33,7 @@ pub(super) enum Row {
     UpdateOnStart,
 }
 
-/// The releases lists, once asked for.
+/// The releases lists, once asked for or read from the last run's cache.
 #[derive(Default)]
 pub(super) enum Install {
     #[default]
@@ -43,13 +43,37 @@ pub(super) enum Install {
     Known {
         larp: Vec<Asset>,
         vise: Vec<Asset>,
+        /// From the cache, with GitHub still to be asked.
+        check: bool,
     },
 }
 
+fn cache_file(state: &Path, runtime: Runtime) -> PathBuf {
+    state.join(format!("releases-{}.json", runtime.name().to_lowercase()))
+}
+
 impl Install {
+    /// The lists of the last check, so Play shows them at once.
+    pub(super) fn cached(state: &Path, runtime: Runtime) -> Self {
+        std::fs::read(cache_file(state, runtime))
+            .ok()
+            .and_then(|json| serde_json::from_slice(&json).ok())
+            .map_or(Self::NotAsked, |(larp, vise)| Self::Known {
+                larp,
+                vise,
+                check: true,
+            })
+    }
+
     pub(super) fn fetched(&mut self, result: Result<(Vec<Asset>, Vec<Asset>), String>) {
         *self = match result {
-            Ok((larp, vise)) => Install::Known { larp, vise },
+            Ok((larp, vise)) => Install::Known {
+                larp,
+                vise,
+                check: false,
+            },
+            // offline or rate limited: the cached lists are better than none
+            Err(_) if matches!(self, Install::Known { .. }) => return,
             Err(error) => Install::Failed(error),
         };
     }
@@ -92,16 +116,15 @@ impl Install {
 
 impl App {
     pub(super) fn fetch_releases(&mut self, again: bool) {
-        let ask = match self.install {
-            Install::NotAsked => true,
-            Install::Failed(_) => again,
-            _ => false,
-        };
-        if !ask {
-            return;
+        match &mut self.install {
+            Install::NotAsked => self.install = Install::Asking,
+            Install::Failed(_) if again => self.install = Install::Asking,
+            // what is shown stays until the answer is in
+            Install::Known { check, .. } if *check => *check = false,
+            _ => return,
         }
-        self.install = Install::Asking;
         let runtime = self.config.runtime;
+        let cache = cache_file(&self.paths.state, runtime);
         self.background(move || {
             let lists = runtime.releases().and_then(|own| {
                 let vise = match runtime {
@@ -110,6 +133,13 @@ impl App {
                 };
                 Ok((own, vise))
             });
+            // a cache: if it cannot be written, the next start just asks first
+            if let Ok(lists) = &lists
+                && let Ok(json) = serde_json::to_vec(lists)
+            {
+                let _ = cache.parent().map(std::fs::create_dir_all);
+                let _ = std::fs::write(&cache, json);
+            }
             Done::Releases(runtime, lists.map_err(|e| format!("{e:#}")))
         });
     }
@@ -552,5 +582,29 @@ impl App {
             }
         }
         self.save_config();
+    }
+}
+
+#[cfg(test)]
+mod release_cache {
+    use super::*;
+
+    #[test]
+    fn last_lists_show_at_once_and_outlast_a_failed_check() {
+        let state = tempfile::tempdir().unwrap();
+        let cached = || Install::cached(state.path(), Runtime::Larp);
+        assert!(matches!(cached(), Install::NotAsked));
+
+        let asset = r#"{"tag":"v1","prerelease":false,"name":"a.zip","url":"u",
+            "size":1,"sha256":"s","notes":"n","published":"p","page":"g"}"#;
+        std::fs::write(
+            cache_file(state.path(), Runtime::Larp),
+            format!("[[{asset}],[]]"),
+        )
+        .unwrap();
+        let mut install = cached();
+        assert!(matches!(install, Install::Known { check: true, .. }));
+        install.fetched(Err("offline".to_owned()));
+        assert_eq!(install.newest().unwrap().tag, "v1");
     }
 }

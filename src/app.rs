@@ -18,7 +18,7 @@ mod play;
 mod settings;
 mod updates;
 
-use crate::style::{self, Control, Event};
+use crate::style::{self, Control, Event, Icon};
 use eframe::egui::{
     self, Align, Align2, Frame, Key, Layout, Margin, Modifiers, Rect, RichText, Sense, pos2, vec2,
 };
@@ -67,13 +67,14 @@ enum Page {
     History,
 }
 
-const PAGES: [(Page, &str, &str); 6] = [
-    (Page::Play, "▶", "Play"),
-    (Page::Settings, "⚙", "Game Settings"),
-    (Page::Options, "⚡", "Launch Options"),
-    (Page::Controls, "⌨", "Controls"),
-    (Page::Install, "⬇", "Install"),
-    (Page::History, "☰", "Run History"),
+/// Each page with its sidebar icon; Play has none drawn, so a triangle.
+const PAGES: [(Page, Option<Icon>, &str); 6] = [
+    (Page::Play, None, "Play"),
+    (Page::Settings, Some(Icon::Settings), "Game Settings"),
+    (Page::Options, Some(Icon::Options), "Launch Options"),
+    (Page::Controls, Some(Icon::Controls), "Controls"),
+    (Page::Install, Some(Icon::Install), "Install"),
+    (Page::History, Some(Icon::History), "Run History"),
 ];
 
 /// What a row changes.
@@ -238,6 +239,7 @@ impl App {
             _ => Page::Play,
         };
         let (sender, receiver) = mpsc::channel();
+        let install = install::Install::cached(&paths.state, config.runtime);
         let mut app = Self {
             ctx: cc.egui_ctx.clone(),
             paths,
@@ -259,7 +261,7 @@ impl App {
             controls: controls::Controls::default(),
             play: play::Play::default(),
             music: music::Music::new(),
-            install: install::Install::default(),
+            install,
             updates: updates::Updates::default(),
             haze: haze::Haze::new(cc),
             logo: style::logo(&cc.egui_ctx),
@@ -472,7 +474,8 @@ impl App {
             (&[Key::Delete, Key::Backspace], Nav::Reset),
             (&[Key::Enter], Nav::Select),
         ] {
-            if music_focused && matches!(nav, Nav::Left | Nav::Right | Nav::Select) {
+            if music_focused && matches!(nav, Nav::Left | Nav::Right | Nav::Reset | Nav::Select)
+            {
                 continue;
             }
             // every key is consumed, so no `any`
@@ -560,7 +563,7 @@ impl App {
         let home = config::home();
         self.builds = runtime.detect(&home);
         self.config.adopt(&self.builds, &home, &self.linux_env);
-        self.install = install::Install::default();
+        self.install = install::Install::cached(&self.paths.state, runtime);
         self.settings = settings::Settings::default();
         self.controls = controls::Controls::default();
         self.play = play::Play::default();
@@ -619,7 +622,7 @@ impl App {
             let navs = self.pad.poll(focused, self.game_running(), now);
             return self.capture_pad(&navs);
         }
-        let music_focused = self.page == Page::Play && self.music.has_focus(ctx);
+        let music_focused = self.music.has_focus(ctx);
         let (mut navs, used_keyboard) = Self::keys(ctx, music_focused);
         if used_keyboard {
             self.pad.used_keyboard();
@@ -680,13 +683,13 @@ impl App {
                 }
                 style::DIM
             };
-            painter.text(
-                pos2(left + 9.0, rect.center().y),
-                Align2::CENTER_CENTER,
-                icon,
-                style::body(17.0),
-                ink,
-            );
+            let mark = pos2(left + 9.0, rect.center().y);
+            match icon {
+                Some(icon) => style::icon(painter, icon, mark, 22.0, ink),
+                None => {
+                    painter.text(mark, Align2::CENTER_CENTER, "▶", style::body(27.0), ink);
+                }
+            }
             painter.text(
                 pos2(left + 32.0, rect.center().y),
                 Align2::LEFT_CENTER,
@@ -740,12 +743,8 @@ impl App {
         y += 24.0;
         for runtime in Runtime::ALL {
             let rect = Rect::from_min_size(pos2(area.left(), y), vec2(area.width(), 28.0));
-            let mut response = ui.interact(rect, ui.id().with(runtime.name()), Sense::click());
-            if runtime == Runtime::Vodka {
-                response = response.on_hover_text(
-                    "Experimental: Vodka's Linux package is new. It may run worse than LARP, or not start.",
-                );
-            }
+            let response = ui.interact(rect, ui.id().with(runtime.name()), Sense::click());
+
             let chosen = runtime == self.config.runtime;
             let focused = self.side.is_some()
                 && self.side
@@ -778,6 +777,15 @@ impl App {
                 style::body(14.0),
                 color,
             );
+            if runtime == Runtime::Vodka {
+                style::help(
+                    ui,
+                    pos2(left + 74.0, rect.center().y),
+                    ui.id().with("vodka-help"),
+                    "Experimental: Vodka's Linux package is new. It may run worse than LARP, or not start.",
+                    color,
+                );
+            }
             response.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::WidgetType::RadioButton, true, runtime.name())
             });
@@ -861,8 +869,7 @@ impl App {
                             .color(style::WARN),
                     )
                     .truncate(),
-                )
-                .on_hover_text(&self.message);
+                );
             });
         });
     }
@@ -1117,6 +1124,7 @@ impl eframe::App for App {
         }
         self.custom_editor(ctx);
         self.chrome.show(ctx);
+        self.music_control(ctx);
 
         // the download's percentage, the game's exit and a settings.ini changed by the game
         self.update_notice(ctx);

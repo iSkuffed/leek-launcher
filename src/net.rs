@@ -9,7 +9,7 @@ use std::{
 };
 
 /// One downloadable file of a release.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Asset {
     pub tag: String,
     pub prerelease: bool,
