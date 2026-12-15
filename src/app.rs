@@ -2,6 +2,7 @@
 //! work. The pages themselves are in `app/`.
 
 pub mod chrome;
+mod confirm;
 mod controls;
 mod focus;
 mod glyphs;
@@ -189,6 +190,10 @@ pub struct App {
     community_reading: bool,
     /// The one-time question, or the report shown for reading.
     disclosure: Option<sharing::Disclosure>,
+    /// "Are You Sure?", before a greyed row's action is done anyway.
+    confirm: Option<confirm::Confirm>,
+    /// The greyed row (by place in the list) that Enter was pressed on once.
+    armed: Option<usize>,
     /// This PC, read once when the recommendation needs it.
     pc: Option<launcher::report::Hardware>,
     pc_reading: bool,
@@ -295,6 +300,8 @@ impl App {
             community_error: None,
             community_reading: false,
             disclosure: None,
+            confirm: None,
+            armed: None,
             pc: None,
             pc_reading: false,
             page: Page::Play,
@@ -343,6 +350,7 @@ impl App {
 
     fn go(&mut self, page: Page) {
         self.page = page;
+        self.armed = None;
         self.side = None;
         self.tab = 0;
         self.selected = 0;
@@ -586,6 +594,10 @@ impl App {
 
     /// What keyboard and pad share: the same action does the same thing.
     fn navigate(&mut self, nav: Nav) {
+        // only a second Enter on the same greyed row goes ahead
+        if nav != Nav::Select {
+            self.armed = None;
+        }
         match nav {
             Nav::Page(n) => return self.go(PAGES[n].0),
             Nav::PagePrev | Nav::PageNext => {
@@ -682,6 +694,14 @@ impl App {
             Nav::Left => Event::Step(-1),
             Nav::Right => Event::Step(1),
             Nav::Reset => Event::Reset,
+            // Enter or A on a greyed row: first it explains, the second press goes ahead
+            _ if matches!(rows[self.selected].control, Control::Greyed { .. }) => {
+                if self.armed.take() != Some(self.selected) {
+                    self.armed = Some(self.selected);
+                    return;
+                }
+                Event::Activate
+            }
             _ => Event::Activate,
         };
         self.apply(&rows[self.selected].action, event);
@@ -692,6 +712,9 @@ impl App {
         if self.disclosure.is_some() {
             // only its own buttons; the page behind is not reached
             return self.disclosure_input(ctx);
+        }
+        if self.confirm.is_some() {
+            return self.confirm_input(ctx);
         }
         if self.custom.is_some() {
             // the editor's text fields own the keyboard; B closes it
@@ -1030,8 +1053,20 @@ impl App {
             self.history_graph(ui);
             return;
         }
-        let rows = self.rows();
+        let mut rows = self.rows();
         self.selected = self.selected.min(rows.len().saturating_sub(1));
+        if self.armed == Some(self.selected)
+            && let Some(row) = rows.get_mut(self.selected)
+        {
+            let press = match self.pad.mode() {
+                Mode::Keyboard => "Press Enter Again To Do It Anyway.",
+                Mode::Pad => "Press A Again To Do It Anyway.",
+            };
+            row.warning = Some(match row.warning.take() {
+                Some(why) => format!("{why}\n\n{press}"),
+                None => press.to_owned(),
+            });
+        }
         if rows.is_empty() {
             let why = match self.page {
                 Page::PortWatch => self.watch_empty(),
@@ -1089,6 +1124,7 @@ impl App {
                             }
                             if response.clicked() || response.dragged() {
                                 self.selected = n;
+                                self.armed = None;
                             }
                             if let Some(event) = event {
                                 happened = Some((n, event));
@@ -1218,6 +1254,7 @@ impl eframe::App for App {
         }
         self.custom_editor(ctx);
         self.disclosure_dialog(ctx);
+        self.confirm_dialog(ctx);
         self.chrome.show(ctx);
         self.music_control(ctx);
 
