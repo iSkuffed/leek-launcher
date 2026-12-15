@@ -74,3 +74,4 @@ These rules apply to all UI text, settings, and behavior in LarpLauncher.
 ## 12. Match The Launcher Theme
 
 - New UI elements must be consistent with the launcher's existing theme, typography, colors, and interaction patterns.
+- Any model adding or changing a front-end feature must capture and visually inspect a screenshot of the finished UI to verify that it matches the theme before delivering it. If a screenshot cannot be captured or inspected, report that verification is blocked rather than claiming it was completed.

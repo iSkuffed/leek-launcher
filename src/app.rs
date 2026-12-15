@@ -1076,13 +1076,21 @@ impl App {
             let mut search_changed = false;
             let mut advance = false;
             ui.horizontal(|ui| {
-                let search = ui.add(
-                    egui::TextEdit::singleline(&mut self.settings_search)
-                        .id(egui::Id::new("settings-search"))
-                        .font(style::body(16.0))
-                        .desired_width(200.0)
-                        .hint_text("Search Settings"),
-                );
+                let search = Frame::new()
+                    .fill(style::PLUM.gamma_multiply(0.55))
+                    .stroke(egui::Stroke::new(1.0_f32, style::DIM.gamma_multiply(0.65)))
+                    .inner_margin(Margin::symmetric(9, 5))
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.settings_search)
+                                .id(egui::Id::new("settings-search"))
+                                .font(style::body(16.0))
+                                .desired_width(200.0)
+                                .frame(false)
+                                .hint_text("Search Settings"),
+                        )
+                    })
+                    .inner;
                 search_changed = search.changed();
                 advance = search.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
                 if !self.settings_search.trim().is_empty() {
@@ -1103,7 +1111,14 @@ impl App {
                     );
                     if count > 1
                         && ui
-                            .button(RichText::new("NEXT").font(style::head(18.0)))
+                            .add(
+                                egui::Label::new(
+                                    RichText::new("NEXT")
+                                        .font(style::head(18.0))
+                                        .color(style::TEXT),
+                                )
+                                .sense(Sense::click()),
+                            )
                             .on_hover_text("Find the next matching setting")
                             .clicked()
                     {
