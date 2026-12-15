@@ -125,6 +125,12 @@ code { overflow-wrap: anywhere; color: var(--text); }
 .views button:hover, .more:hover { color: var(--text); }
 .views button[aria-pressed="true"] { color: var(--text); border-color: var(--pink); }
 .views button:focus-visible, .more:focus-visible { outline: 3px solid var(--pink); outline-offset: 4px; }
+.board th button { font: inherit; letter-spacing: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: inherit; }
+.board th button:hover { color: var(--text); }
+.board th button:focus-visible { outline: 3px solid var(--pink); outline-offset: 3px; }
+.board th[aria-sort="ascending"] button, .board th[aria-sort="descending"] button { color: var(--text); }
+.board th[aria-sort="ascending"] button::after { content: " \25B4"; color: var(--pink); }
+.board th[aria-sort="descending"] button::after { content: " \25BE"; color: var(--pink); }
 .more { font-size: 1.3rem; margin: .4rem 0 .2rem; }
 .key { color: var(--dim); font-size: .92rem; margin: .4rem 0 0; max-width: 46em; }
 .status { color: var(--dim); }
