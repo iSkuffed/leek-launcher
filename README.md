@@ -38,8 +38,10 @@ and Launch Options (upscaler, frame generation, DLSS preset, Reflex, frame cap,
 Proton version) are plain words and toggles.
 
 **Which port builds are worth trying?** The Port Watch page lists the GTA VI
-port builds and news from [PortWatch VI](https://portwatch.online/), read once
-an hour, so you never need to open the site.
+port builds and news from [PortWatch VI](https://portwatch.online/) and a second
+ranking from [BuildWatch VI](https://buildwatch.online/), each read once an
+hour, so you never need to open the sites. They score builds differently, so
+the two lists are shown apart and never mixed.
 
 ## What it does
 
@@ -59,7 +61,8 @@ an hour, so you never need to open the site.
   `leek-launcher --import-logs <folder>` adds saved game logs to it.
 - **Port Watch**: PortWatch VI's ranking of GTA VI port builds (progress,
   frame rate, testers, status) and its news log, with a button to open each
-  project's page. Read from portwatch.online once an hour and kept for offline.
+  project's page. BuildWatch VI's own ranking (score, frame rate, verified or
+  estimated) is a tab of its own. Each is read once an hour and kept for offline.
 
 **Vodka** (experimental on Linux) can be picked in the sidebar instead: the
 launcher downloads `skuza-oss/vodka` and keeps its saves, settings and Proton

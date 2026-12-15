@@ -22,9 +22,13 @@ pub const ROW_HEIGHT: f32 = 40.0;
 
 /// Names written as acronyms (or in their own case) on screen. Only what is
 /// shown changes; LARP's files and `config.toml` keep the spelling LARP reads.
-const ACRONYMS: [(&str, &str); 32] = [
+const ACRONYMS: [(&str, &str); 36] = [
     // port projects named on the Port Watch page
     ("larpcity", "LarpCity"),
+    ("cnf", "CNF"),
+    ("oceandrive", "OceanDrive"),
+    ("revictory", "ReVIctory"),
+    ("jaxe", "JAXE"),
     ("minixs", "MiniXS"),
     ("darlinglucia", "DarlingLucia"),
     ("rdna", "RDNA"),

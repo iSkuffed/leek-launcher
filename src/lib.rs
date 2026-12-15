@@ -9,6 +9,7 @@ pub const ABOUT: &str = "Each runtime is made by its own team.";
 /// The package name: folder names, app id and `User-Agent`.
 pub const ID: &str = env!("CARGO_PKG_NAME");
 
+pub mod buildwatch;
 pub mod config;
 pub mod detect;
 pub mod game;

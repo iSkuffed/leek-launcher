@@ -131,6 +131,7 @@ enum Done {
     Picked(PickFor, Option<PathBuf>),
     Music(Result<Option<PathBuf>, String>),
     Watch(Result<launcher::portwatch::Report, String>),
+    BuildWatch(Result<launcher::buildwatch::Report, String>),
 }
 
 /// The download in progress.
@@ -166,10 +167,15 @@ pub struct App {
     runs: Vec<launcher::history::Run>,
     /// The run the others are compared against.
     pinned: Option<u64>,
-    /// PortWatch's lists, as last read, and why the last read failed.
+    /// PortWatch's lists and BuildWatch's, each as last read, why its last
+    /// read failed, and whether it is being read now. Each is kept apart, so
+    /// one failing never hides the other.
     watch: Option<launcher::portwatch::Report>,
     watch_error: Option<String>,
     watching: bool,
+    build_watch: Option<launcher::buildwatch::Report>,
+    build_watch_error: Option<String>,
+    build_watching: bool,
     page: Page,
     /// The sidebar entry that has the focus, when the sidebar has it.
     side: Option<usize>,
@@ -265,6 +271,9 @@ impl App {
             watch: None,
             watch_error: None,
             watching: false,
+            build_watch: None,
+            build_watch_error: None,
+            build_watching: false,
             page: Page::Play,
             side: None,
             custom: None,
@@ -296,6 +305,7 @@ impl App {
         }
         app.runs = launcher::history::load(&app.paths.state);
         app.watch = launcher::portwatch::load(&app.paths.state);
+        app.build_watch = launcher::buildwatch::load(&app.paths.state);
         app.go(page);
         if !app.config.update_check_off {
             app.check_for_updates();
@@ -385,6 +395,7 @@ impl App {
                     }
                 }
                 Done::Watch(result) => self.watched(result),
+                Done::BuildWatch(result) => self.build_watched(result),
                 Done::Installed(result) => {
                     self.job = None;
                     match result {
@@ -461,7 +472,11 @@ impl App {
             Page::Settings => self.settings.tabs(),
             Page::Controls => self.controls.tabs(),
             Page::History => vec!["Runs".to_owned(), "Graph".to_owned()],
-            Page::PortWatch => vec!["Builds".to_owned(), "News".to_owned()],
+            Page::PortWatch => self
+                .watch_tabs()
+                .iter()
+                .map(|tab| tab.name().to_owned())
+                .collect(),
             _ => Vec::new(),
         }
     }
