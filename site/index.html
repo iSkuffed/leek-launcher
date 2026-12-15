@@ -20,7 +20,7 @@
 <script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "Leek Launcher", "alternateName": "LeekLauncher", "applicationCategory": "GameApplication", "operatingSystem": "Linux, Windows", "description": "A free, open-source, unofficial GTA VI PC launcher for Linux and Windows with game-style menus for the LARP (LarpCity) and Vodka runtimes: upscaler, frame generation, Proton version, game settings and run history without editing .txt or .ini files. The Windows version is a beta.", "url": "https://iskuffed.github.io/leek-launcher/", "downloadUrl": "https://github.com/iSkuffed/leek-launcher/releases", "softwareVersion": "0.9.0", "license": "https://www.gnu.org/licenses/gpl-3.0.html", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "codeRepository": "https://github.com/iSkuffed/leek-launcher"}</script>
 <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Is there a launcher for GTA VI on PC?", "acceptedAnswer": {"@type": "Answer", "text": "Rockstar has not released a PC version. Leek Launcher is for the community runtimes that run the console build on PC (LARP and Vodka), using a copy of the game you own."}}, {"@type": "Question", "name": "Which runtimes does it support?", "acceptedAnswer": {"@type": "Answer", "text": "LARP (LarpCity), which is the main one, and Vodka, which is experimental. Both can be installed and updated from inside the launcher, and you pick the one to use in the sidebar."}}, {"@type": "Question", "name": "Does it work on Linux?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. It is an AppImage or a Flatpak. You also need Proton and umu-launcher, which runs Proton outside Steam."}}, {"@type": "Question", "name": "Does it work on Windows?", "acceptedAnswer": {"@type": "Answer", "text": "There is a beta installer. It needs testers, so please report problems."}}, {"@type": "Question", "name": "Can I change settings without editing files?", "acceptedAnswer": {"@type": "Answer", "text": "That is what it is for. Game Settings come from LARP's own settings.ini with its comments as explanations, and Launch Options (upscaler, frame generation, DLSS preset, Reflex, frame cap, Proton version) are plain words and toggles."}}, {"@type": "Question", "name": "Which port builds are worth trying?", "acceptedAnswer": {"@type": "Answer", "text": "The Port Watch page lists GTA VI port builds and news from PortWatch VI and a second ranking from BuildWatch VI, read once an hour. They score builds differently, so the lists are shown apart. The Community Results section on this page shows public numbers from those sites and ViceBoard."}}]}</script>
 <link rel="icon" href="img/icon.png">
-<link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="site.css?v=4">
 </head>
 <body>
 
@@ -219,11 +219,13 @@
     const status = document.getElementById("results-status"), body = document.getElementById("results-body");
     const mine = /^(vodka|larpcity|larp)( v?[0-9.]+)?$/i;
     const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
-    const num = (v, digits = 0) => v == null ? "–" : Number(v).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
     const mean = (xs) => { xs = xs.filter((x) => x != null); return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null; };
     // "vodka 0.7.2" and "Vodka" are the same runner; "kelvaroq (private)" is "kelvaroq"
     const key = (n) => n.toLowerCase().replace(/\(.*?\)/g, "").replace(/\bv?\d+(\.\d+)+\b/g, "").replace(/[^a-z0-9]/g, "");
     const LIMIT = 12;
+    // how each column is written: a number of decimals, "pct", "list" or plain text
+    const show = (v, f) => v == null ? "–" : f === "text" ? v : f === "list" ? v.join(", ") : f === "pct" ? Math.round(v * 100) + "%"
+      : Number(v).toLocaleString("en-US", { minimumFractionDigits: f, maximumFractionDigits: f });
 
     let data;
     try {
@@ -249,69 +251,82 @@
       const k = r.runtime === "larp" ? "larpcity" : "vodka", o = own.get(k) || { runs: 0, fps: 0 };
       o.runs += r.runs; o.fps += r.runs * r.fps_median; own.set(k, o);
     }
-
-    const name = (k) => (vice.get(k) || pw.get(k) || bw.get(k)).name.replace(/\s*\(.*?\)/, "");
-    const combined = () => {
-      const keys = new Set([...vice.keys(), ...bw.keys(), ...pw.keys(), ...own.keys()]);
-      return [...keys].map((k) => {
-        const v = vice.get(k), b = bw.get(k), p = pw.get(k), o = own.get(k);
-        const seen = [v && "ViceBoard", b && "BuildWatch VI", p && "PortWatch VI", o && "Leek Launcher"].filter(Boolean);
-        return { name: v || p || b ? name(k) : k === "vodka" ? "Vodka" : "Larpcity", seen,
-          score: mean([b && b.score, p && p.score]), fps: mean([v && v.fps, b && b.fps, p && p.fps, o && o.fps / o.runs]),
-          rating: v && v.rating, crashes: v && v.crashes };
-      }).sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || b.seen.length - a.seen.length);
-    };
+    const name = (k) => (vice.get(k) || pw.get(k) || bw.get(k))?.name.replace(/\s*\(.*?\)/, "") || (k === "vodka" ? "Vodka" : "Larpcity");
 
     const views = [
-      { id: "all", label: "All Sources Combined",
-        head: ["Runtime Or Build", "Score", "FPS", "Rating", "Crash Reviews", "Seen On"], seen: true,
-        rows: () => combined().map((r) => [r.name, num(r.score), num(r.fps, 1), num(r.rating, 1), num(r.crashes), r.seen.join(", ")]),
+      { id: "all", label: "All Sources Combined", last: "list",
+        head: ["Runtime Or Build", "Score", "FPS", "Rating", "Crash Reviews", "Seen On"], fmt: ["text", 0, 1, 1, 0, "list"],
+        rows: () => [...new Set([...vice.keys(), ...bw.keys(), ...pw.keys(), ...own.keys()])].map((k) => {
+          const v = vice.get(k), b = bw.get(k), p = pw.get(k), o = own.get(k);
+          return [name(k), mean([b && b.score, p && p.score]), mean([v && v.fps, b && b.fps, p && p.fps, o && o.fps / o.runs]),
+            v && v.rating, v && v.crashes, [v && "ViceBoard", b && "BuildWatch VI", p && "PortWatch VI", o && "Leek Launcher"].filter(Boolean)];
+        }),
+        sort: [1, "desc"],
         note: "Combined: score is the average of BuildWatch VI and PortWatch VI, FPS is the average of every source that has one, and Seen On lists which sites know the runtime. Each site scores in its own way, so treat this as a rough guide." },
       { id: "own", label: "Leek Launcher",
-        head: ["Runtime And Graphics Card", "Runs", "Median FPS", "Slowest 1% FPS", "Crash Share"],
-        rows: () => data.results.map((r) => [`${r.runtime === "larp" ? "LARP" : "Vodka"} · ${r.gpu}`, num(r.runs), num(r.fps_median, 1), num(r.fps_low_median, 1), Math.round(r.crash_rate * 100) + "%"]),
+        head: ["Runtime And Graphics Card", "Runs", "Median FPS", "Slowest 1% FPS", "Crash Share"], fmt: ["text", 0, 1, 1, "pct"],
+        rows: () => data.results.map((r) => [`${r.runtime === "larp" ? "LARP" : "Vodka"} · ${r.gpu}`, r.runs, r.fps_median, r.fps_low_median, r.crash_rate]),
+        sort: [1, "desc"],
         empty: "Not enough reports yet: a group appears once 5 runs agree. Reports come only from people who choose to share them.",
         note: "Reports sent by Leek Launcher itself, grouped by runtime and graphics card. Median is the middle value. Slowest 1% FPS shows the worst stutters. Crash Share is the share of runs that crashed or did not start." },
       { id: "viceboard", label: "ViceBoard", link: "https://vice.kirbybirdies.com/",
-        head: ["Runtime Or Build", "Runs", "Average FPS", "Rating", "Crash Reviews"],
-        rows: () => by("viceboard").filter((r) => r.runs >= 100).sort((a, b) => b.runs - a.runs).map((r) => [r.name, num(r.runs), num(r.fps, 1), num(r.rating, 1), num(r.crashes)]),
+        head: ["Runtime Or Build", "Runs", "Average FPS", "Rating", "Crash Reviews"], fmt: ["text", 0, 1, 1, 0],
+        rows: () => by("viceboard").filter((r) => r.runs >= 100).map((r) => [r.name, r.runs, r.fps, r.rating, r.crashes]),
+        sort: [1, "desc"],
         note: "Runs counted by ViceBoard (made for ViceLauncher users), only for runtimes with at least 100 runs." },
       { id: "buildwatch", label: "BuildWatch VI", link: "https://buildwatch.online/",
-        head: ["Build", "Score", "FPS"],
-        rows: () => by("buildwatch").filter((r) => r.score != null).sort((a, b) => b.score - a.score).map((r) => [r.name, num(r.score), num(r.fps, 1)]),
-        note: "Build scores from BuildWatch VI." },
+        head: ["Build", "Score", "FPS"], fmt: ["text", 0, 1],
+        rows: () => by("buildwatch").filter((r) => r.score != null).map((r) => [r.name, r.score, r.fps]),
+        sort: [1, "desc"], note: "Build scores from BuildWatch VI." },
       { id: "portwatch", label: "PortWatch VI", link: "https://portwatch.online/",
-        head: ["Build", "Score", "FPS", "Testers"],
-        rows: () => by("portwatch").filter((r) => r.score != null).sort((a, b) => b.score - a.score).map((r) => [r.name, num(r.score, 1), num(r.fps, 1), num(r.runs)]),
-        note: "Build scores from PortWatch VI." },
+        head: ["Build", "Score", "FPS", "Testers"], fmt: ["text", 1, 1, 0],
+        rows: () => by("portwatch").filter((r) => r.score != null).map((r) => [r.name, r.score, r.fps, r.runs]),
+        sort: [1, "desc"], note: "Build scores from PortWatch VI." },
     ];
 
-    let current = views[0], showAll = false;
+    let current = views[0], showAll = false, sort = current.sort;
     const bar = el("div", null, "views"), box = el("div");
     bar.setAttribute("role", "group");
     bar.setAttribute("aria-label", "Source");
     body.append(bar, box);
 
+    // empty numbers always go last; text sorts A to Z, numbers largest first
+    const order = (a, b, col, dir) => {
+      const x = a[col], y = b[col];
+      if (x == null || y == null) return (x == null) - (y == null);
+      const d = Array.isArray(x) ? x.length - y.length : typeof x === "string" ? x.localeCompare(y) : x - y;
+      return dir === "asc" ? d : -d;
+    };
+
     function draw() {
       for (const b of bar.children) b.setAttribute("aria-pressed", String(b.dataset.id === current.id));
       box.replaceChildren();
-      const rows = current.rows();
-      if (!rows.length) { box.append(el("p", current.empty || "No numbers for this source right now.", "status")); }
+      const rows = current.rows().sort((a, b) => order(a, b, sort[0], sort[1]) || order(a, b, 0, "asc"));
+      if (!rows.length) box.append(el("p", current.empty || "No numbers for this source right now.", "status"));
       else {
         const t = el("table", null, "board"), tr = t.createTHead().insertRow();
-        current.head.forEach((x, i) => { const th = el("th", x, i && i < current.head.length - (current.seen ? 1 : 0) ? "n" : ""); th.scope = "col"; tr.append(th); });
+        current.head.forEach((x, i) => {
+          const th = el("th", null, i && current.fmt[i] !== "list" ? "n" : "");
+          th.scope = "col";
+          th.setAttribute("aria-sort", sort[0] === i ? (sort[1] === "asc" ? "ascending" : "descending") : "none");
+          const b = el("button", x);
+          b.type = "button";
+          b.title = "Sort by " + x;
+          b.addEventListener("click", () => { sort = sort[0] === i ? [i, sort[1] === "asc" ? "desc" : "asc"] : [i, i ? "desc" : "asc"]; draw(); });
+          th.append(b); tr.append(th);
+        });
         const tb = t.createTBody();
         for (const cells of showAll ? rows : rows.slice(0, LIMIT)) {
           const r = tb.insertRow();
           cells.forEach((c, i) => {
             const td = r.insertCell();
-            if (i && i < cells.length - (current.seen ? 1 : 0)) td.className = "n";
+            if (i && current.fmt[i] !== "list") td.className = "n";
             if (!i && mine.test(c.split(" · ")[0])) {
               const dot = el("span", null, "dot on");
               dot.title = "A runtime that Leek Launcher supports";
               td.append(dot);
             }
-            td.append(document.createTextNode(c));
+            td.append(document.createTextNode(show(c, current.fmt[i])));
           });
         }
         const wrap = el("div", null, "scroll");
@@ -319,19 +334,20 @@
         box.append(wrap);
         if (rows.length > LIMIT) {
           const more = el("button", showAll ? "Show Fewer" : `Show All ${rows.length}`, "more");
+          more.type = "button";
           more.addEventListener("click", () => { showAll = !showAll; draw(); });
           box.append(more);
         }
       }
       const note = el("p", null, "key");
-      note.append(current.note + " ");
+      note.append(current.note + " Click a column heading to sort by it. ");
       if (current.link) { const a = el("a", "Open " + current.label); a.href = current.link; note.append(a, "."); }
       box.append(note);
     }
     for (const v of views) {
       const b = el("button", v.label);
       b.type = "button"; b.dataset.id = v.id;
-      b.addEventListener("click", () => { current = v; showAll = false; draw(); });
+      b.addEventListener("click", () => { current = v; showAll = false; sort = v.sort; draw(); });
       bar.append(b);
     }
     draw();
