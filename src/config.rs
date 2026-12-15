@@ -18,6 +18,9 @@ pub struct Config {
     /// On when the release provides a music source, unless muted with the speaker in the title bar.
     pub launcher_music: Option<bool>,
     pub launcher_music_volume: Option<u8>,
+    /// Anonymous run reports: `None` until the player has answered, and then
+    /// what they answered. Nothing is sent unless it is `Some(true)`.
+    pub share_reports: Option<bool>,
     /// Last, as TOML writes tables after plain keys.
     pub runtimes: BTreeMap<Runtime, Entry>,
 }

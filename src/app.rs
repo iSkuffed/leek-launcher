@@ -17,6 +17,7 @@ pub mod pad;
 mod play;
 mod portwatch;
 mod settings;
+mod sharing;
 mod updates;
 
 use crate::style::{self, Control, Event, Icon};
@@ -132,6 +133,11 @@ enum Done {
     Music(Result<Option<PathBuf>, String>),
     Watch(Result<launcher::portwatch::Report, String>),
     BuildWatch(Result<launcher::buildwatch::Report, String>),
+    Community(Result<launcher::report::Community, String>),
+    /// The report about to be shown, or why there is none.
+    Disclosure(Result<String, String>),
+    /// This PC, read for the recommendation.
+    Hardware(launcher::report::Hardware),
 }
 
 /// The download in progress.
@@ -176,6 +182,16 @@ pub struct App {
     build_watch: Option<launcher::buildwatch::Report>,
     build_watch_error: Option<String>,
     build_watching: bool,
+    /// What other players' shared runs came to, and the other sites' numbers,
+    /// kept apart from the two trackers in the same way.
+    community: Option<launcher::report::Community>,
+    community_error: Option<String>,
+    community_reading: bool,
+    /// The one-time question, or the report shown for reading.
+    disclosure: Option<sharing::Disclosure>,
+    /// This PC, read once when the recommendation needs it.
+    pc: Option<launcher::report::Hardware>,
+    pc_reading: bool,
     page: Page,
     /// The sidebar entry that has the focus, when the sidebar has it.
     side: Option<usize>,
@@ -274,6 +290,12 @@ impl App {
             build_watch: None,
             build_watch_error: None,
             build_watching: false,
+            community: None,
+            community_error: None,
+            community_reading: false,
+            disclosure: None,
+            pc: None,
+            pc_reading: false,
             page: Page::Play,
             side: None,
             custom: None,
@@ -306,7 +328,12 @@ impl App {
         app.runs = launcher::history::load(&app.paths.state);
         app.watch = launcher::portwatch::load(&app.paths.state);
         app.build_watch = launcher::buildwatch::load(&app.paths.state);
+        app.community = launcher::report::load(&app.paths.state);
         app.go(page);
+        // those who share reports have already said yes to the collector
+        if app.config.share_reports == Some(true) {
+            app.fetch_community();
+        }
         if !app.config.update_check_off {
             app.check_for_updates();
         }
@@ -396,6 +423,12 @@ impl App {
                 }
                 Done::Watch(result) => self.watched(result),
                 Done::BuildWatch(result) => self.build_watched(result),
+                Done::Community(result) => self.community_read(result),
+                Done::Disclosure(result) => self.disclosed(result),
+                Done::Hardware(pc) => {
+                    self.pc_reading = false;
+                    self.pc = Some(pc);
+                }
                 Done::Installed(result) => {
                     self.job = None;
                     match result {
@@ -655,6 +688,10 @@ impl App {
 
     /// Keyboard and pad input for this frame.
     fn input(&mut self, ctx: &egui::Context) {
+        if self.disclosure.is_some() {
+            // only its own buttons; the page behind is not reached
+            return self.disclosure_input(ctx);
+        }
         if self.custom.is_some() {
             // the editor's text fields own the keyboard; B closes it
             let (focused, now) = ctx.input(|i| (i.focused, i.time));
@@ -1179,6 +1216,7 @@ impl eframe::App for App {
                 );
         }
         self.custom_editor(ctx);
+        self.disclosure_dialog(ctx);
         self.chrome.show(ctx);
         self.music_control(ctx);
 

@@ -78,10 +78,16 @@ impl App {
                 .into_iter()
                 .flatten()
                 .collect();
-            if let Err(error) = history::finish(state, &logs, play.failed) {
+            let before: Vec<u64> = self.runs.iter().map(|r| r.started).collect();
+            let filed = history::finish(state, &logs, play.failed);
+            if let Err(error) = &filed {
                 self.message = format!("This run was not recorded: {error}");
             }
             self.runs = history::load(state);
+            let new = self.runs.iter().find(|r| !before.contains(&r.started));
+            if let (Ok(()), Some(run)) = (filed, new.cloned()) {
+                self.run_filed(run);
+            }
         }
     }
 
@@ -282,6 +288,7 @@ impl App {
                     }
                     ui.add_space(14.0);
                     ui.label(RichText::new(self.status()).size(15.0));
+                    self.recommendation(ui);
                 },
             );
             ui.add_space(24.0);
@@ -299,6 +306,26 @@ impl App {
                     });
             });
         });
+    }
+
+    /// One quiet line, only when the shared results of players with this PC's
+    /// graphics card clearly favour one runtime.
+    fn recommendation(&mut self, ui: &mut egui::Ui) {
+        let Some(advice) = self.advice() else {
+            return;
+        };
+        ui.add_space(8.0);
+        let why = format!(
+            "This comes from runs that other Leek Launcher players chose to share, not from a test of your PC. It is shown only when both runtimes have at least {} shared runs on cards like yours, and one has the higher median FPS and no more crashes.\n\n{}\n\nPick a runtime in the sidebar; the launcher never switches it for you.",
+            self.community.as_ref().map_or(0, |c| c.min_runs),
+            advice.detail
+        );
+        ui.label(RichText::new("Recommended For Your PC").size(13.0).color(style::DIM))
+            .on_hover_text(&why);
+        ui.add(
+            egui::Label::new(RichText::new(&advice.line).size(12.5).color(style::DIM)).wrap(),
+        )
+        .on_hover_text(why);
     }
 
     /// What Play will start, and the script's last lines once it ran.

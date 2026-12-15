@@ -52,24 +52,28 @@ pub fn gpu_names() -> &'static str {
 
 #[cfg(windows)]
 pub fn gpu_names() -> &'static str {
-    use windows_sys::Win32::Graphics::Gdi::{DISPLAY_DEVICEW, EnumDisplayDevicesW};
-    static NAMES: LazyLock<String> = LazyLock::new(|| {
-        let mut names = String::new();
-        // SAFETY: the struct is plain data with its size set, as the call asks
-        unsafe {
-            let mut device: DISPLAY_DEVICEW = std::mem::zeroed();
-            device.cb = size_of::<DISPLAY_DEVICEW>() as u32;
-            let mut n = 0;
-            while EnumDisplayDevicesW(std::ptr::null(), n, &mut device, 0) != 0 {
-                let name = device.DeviceString.split(|&c| c == 0).next().unwrap_or(&[]);
-                names.push_str(&String::from_utf16_lossy(name).to_lowercase());
-                names.push('\n');
-                n += 1;
-            }
-        }
-        names
-    });
+    static NAMES: LazyLock<String> =
+        LazyLock::new(|| gpu_list().into_iter().map(|n| n.to_lowercase() + "\n").collect());
     &NAMES
+}
+
+/// The names of the graphics adapters as Windows spells them.
+#[cfg(windows)]
+pub fn gpu_list() -> Vec<String> {
+    use windows_sys::Win32::Graphics::Gdi::{DISPLAY_DEVICEW, EnumDisplayDevicesW};
+    let mut names = Vec::new();
+    // SAFETY: the struct is plain data with its size set, as the call asks
+    unsafe {
+        let mut device: DISPLAY_DEVICEW = std::mem::zeroed();
+        device.cb = size_of::<DISPLAY_DEVICEW>() as u32;
+        let mut n = 0;
+        while EnumDisplayDevicesW(std::ptr::null(), n, &mut device, 0) != 0 {
+            let name = device.DeviceString.split(|&c| c == 0).next().unwrap_or(&[]);
+            names.push(String::from_utf16_lossy(name));
+            n += 1;
+        }
+    }
+    names
 }
 
 /// Whether `test` matches the name of any running process.

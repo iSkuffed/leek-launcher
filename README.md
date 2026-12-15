@@ -43,6 +43,19 @@ ranking from [BuildWatch VI](https://buildwatch.online/), each read once an
 hour, so you never need to open the sites. They score builds differently, so
 the two lists are shown apart and never mixed.
 
+**Does it send anything about me?** Only if you say Yes, once, and never
+without that. After your first run of a minute or more the launcher asks
+whether to share anonymous run reports; No is final and you are not asked
+again. You can change your answer any time under Install, Share Anonymous Run
+Reports, and Show Exactly What Would Be Sent there shows the real report.
+Everything it sends is listed under [Run reports](#run-reports).
+
+**Does it show how other players' runs went?** Yes: the Community Results tab
+on the Port Watch page. It lists runs that players of Leek Launcher chose to
+share, per runtime and graphics card family, once at least 5 runs agree.
+Beside them are ViceBoard's, BuildWatch's and PortWatch's own public numbers,
+credited to each and kept apart, since each scores differently.
+
 ## What it does
 
 - **Install**: uses a LARP folder you already have, or downloads a release from
@@ -63,11 +76,49 @@ the two lists are shown apart and never mixed.
   frame rate, testers, status) and its news log, with a button to open each
   project's page. BuildWatch VI's own ranking (score, frame rate, verified or
   estimated) is a tab of its own. Each is read once an hour and kept for offline.
+  The last tab, Community Results, shows what players of this launcher shared
+  (see below) and, in sections of their own, ViceBoard's, BuildWatch's and
+  PortWatch's numbers. If the shared results say one runtime clearly does better
+  on your graphics card, the Play page shows a quiet line saying which, with the
+  numbers it rests on; otherwise it shows nothing.
 
 **Vodka** (experimental on Linux) can be picked in the sidebar instead: the
 launcher downloads `skuza-oss/vodka` and keeps its saves, settings and Proton
 prefix in `~/.local/share/leek-launcher/vodka-data/`, so a Vodka set up by hand
 is not written to. It has no VISE or Controls page yet.
+
+## Run reports
+
+Off until you answer. The launcher asks once, after your first run of a minute
+or more, and the answer is kept in `config.toml` (`share_reports`). Yes sends
+the report you were shown, and one small report when each later run ends. No
+sends nothing, ever, and is not asked again. Install > Share Anonymous Run
+Reports changes it, and Install >
+Show Exactly What Would Be Sent shows the real report of your latest run (or a
+sample read from your PC if there is none yet), made by the same code that sends
+it.
+
+A report is one JSON message with exactly these fields:
+
+    v (always 1), runtime (larp or vodka), runtime_version,
+    os (the system's own name, such as "Fedora Linux 44 (Workstation Edition)"),
+    gpu, driver, cpu (the models), ram_gb (whole gigabytes),
+    proton (Linux only, the Proton build's name, or null),
+    upscaler, frame_generator (what the run used, or null),
+    fps_avg, fps_low (average and slowest 1% in gameplay, or null),
+    minutes, outcome (clean, crashed, did_not_start or stopped)
+
+A value the launcher does not know is `null`, never an empty text. Not sent:
+your name, game or folder paths, any account, and any ID, serial number or
+random number that could tell one PC or one person from another. The collector
+adds only the date, and keeps no IP address. Runs under a minute are not
+reported, a report is sent once and dropped if it does not arrive, and nothing
+is queued or kept for later. The launcher sends it to
+`https://leek-reports.leeklauncher.workers.dev/v1/report`, a small Cloudflare
+Worker whose source is in `reports/`; it lists a runtime on a graphics card
+family publicly only once 5 or more runs agree. The launcher reads the public
+results from `/v1/aggregates.json` on the same host, once an hour at most, when
+you open Community Results (and at start, if you answered Yes).
 
 ## Running it
 

@@ -22,7 +22,7 @@ pub const ROW_HEIGHT: f32 = 40.0;
 
 /// Names written as acronyms (or in their own case) on screen. Only what is
 /// shown changes; LARP's files and `config.toml` keep the spelling LARP reads.
-const ACRONYMS: [(&str, &str); 36] = [
+const ACRONYMS: [(&str, &str); 41] = [
     // port projects named on the Port Watch page
     ("larpcity", "LarpCity"),
     ("cnf", "CNF"),
@@ -38,6 +38,11 @@ const ACRONYMS: [(&str, &str); 36] = [
     ("dlss", "DLSS"),
     ("nvidia", "NVIDIA"),
     ("amd", "AMD"),
+    ("rtx", "RTX"),
+    ("gtx", "GTX"),
+    ("rx", "RX"),
+    ("xt", "XT"),
+    ("xtx", "XTX"),
     ("dlaa", "DLAA"),
     ("fsr", "FSR"),
     ("xess", "XeSS"),
@@ -866,6 +871,8 @@ mod tests {
     fn labels_use_title_case_without_changing_acronyms() {
         assert_eq!(title_case("invert look up / down"), "Invert Look Up / Down");
         assert_eq!(title_case("DLSS preset"), "DLSS Preset");
+        assert_eq!(title_case("LARP on rtx 3060"), "LARP On RTX 3060");
+        assert_eq!(title_case("vodka on RX 7800 XT"), "Vodka On RX 7800 XT");
     }
 
     #[test]

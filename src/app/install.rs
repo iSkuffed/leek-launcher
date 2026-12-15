@@ -32,6 +32,8 @@ pub(super) enum Row {
     Script(usize),
     UpdateCheck,
     UpdateOnStart,
+    ShareReports,
+    ShowReport,
 }
 
 /// The releases lists, once asked for or read from the last run's cache.
@@ -465,6 +467,7 @@ impl App {
                 "Each start, GitHub is asked whether a newer launcher is out; if one is, a small notice offers it.",
             ));
         }
+        rows.extend(self.sharing_rows(&row));
         rows
     }
 
@@ -550,6 +553,8 @@ impl App {
                 self.config.update_check_off = !self.config.update_check_off;
                 self.save_config();
             }
+            (Row::ShareReports, event) => self.change_sharing(event),
+            (Row::ShowReport, Event::Activate) => self.show_report(false, None),
             (Row::ViseSwitch, _) => {
                 if let (Some(bin), Some(vise::State::Installed { enabled, .. })) =
                     (self.larp_bin(), self.vise_state())

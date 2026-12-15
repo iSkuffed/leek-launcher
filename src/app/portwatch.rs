@@ -1,13 +1,16 @@
 //! Port Watch: PortWatch VI's ranking of GTA VI port builds and its news log,
 //! and BuildWatch VI's own ranking, each read once an hour from its site so
 //! the sites never have to be opened. The two score differently, so they are
-//! kept as separate lists and their scores are never mixed.
+//! kept as separate lists and their scores are never mixed. A fourth tab holds
+//! what players of this launcher shared, with ViceBoard's, BuildWatch's and
+//! PortWatch's own numbers beside them, each credited and each kept apart.
 
 use super::{Action, App, Done, MenuRow};
 use crate::style::{Control, Event};
 use launcher::{
     buildwatch, history,
     portwatch::{self, Build, Report, Story},
+    report::{self, Community, Group, Outside},
 };
 
 /// The lists of the Port Watch page, one tab each.
@@ -16,6 +19,7 @@ pub(super) enum WatchTab {
     PortBuilds,
     PortNews,
     BuildWatch,
+    Community,
 }
 
 impl WatchTab {
@@ -24,6 +28,7 @@ impl WatchTab {
             Self::PortBuilds => "PortWatch Builds",
             Self::PortNews => "PortWatch News",
             Self::BuildWatch => "BuildWatch Builds",
+            Self::Community => "Community Results",
         }
     }
 }
@@ -66,6 +71,7 @@ fn supported_link(link: &str) -> Option<&'static str> {
 fn age(fetched: u64, now: u64) -> String {
     match now.saturating_sub(fetched) / 60 {
         0 => "just now".to_owned(),
+        1 => "1 minute ago".to_owned(),
         m if m < 60 => format!("{m} minutes ago"),
         m if m < 48 * 60 => format!("{} hours ago", m / 60),
         m => format!("{} days ago", m / 1440),
@@ -86,6 +92,7 @@ fn fps_of(fps: Option<f32>) -> String {
 impl App {
     /// Asks each tracker again when its saved copy is over an hour old.
     pub(super) fn fetch_watch(&mut self) {
+        self.fetch_community();
         let now = history::now();
         let old = |fetched: Option<u64>, fresh: u64| {
             fetched.is_none_or(|fetched| now.saturating_sub(fetched) >= fresh)
@@ -109,6 +116,32 @@ impl App {
                     buildwatch::fetch(&state, now).map_err(|error| format!("{error:#}")),
                 )
             });
+        }
+    }
+
+    /// Asks the collector for the results when the saved copy is over an hour old.
+    pub(super) fn fetch_community(&mut self) {
+        let now = history::now();
+        let fresh = self
+            .community
+            .as_ref()
+            .is_some_and(|c| now.saturating_sub(c.fetched) < report::FRESH);
+        if !fresh && !std::mem::replace(&mut self.community_reading, true) {
+            let state = self.paths.state.clone();
+            self.background(move || {
+                Done::Community(report::fetch(&state, now).map_err(|error| format!("{error:#}")))
+            });
+        }
+    }
+
+    pub(super) fn community_read(&mut self, result: Result<Community, String>) {
+        self.community_reading = false;
+        match result {
+            Ok(community) => {
+                self.community = Some(community);
+                self.community_error = None;
+            }
+            Err(error) => self.community_error = Some(error),
         }
     }
 
@@ -143,6 +176,7 @@ impl App {
             tabs.push(WatchTab::PortNews);
         }
         tabs.push(WatchTab::BuildWatch);
+        tabs.push(WatchTab::Community);
         tabs
     }
 
@@ -153,6 +187,13 @@ impl App {
 
     /// What the page says while the tab has no rows.
     pub(super) fn watch_empty(&self) -> &str {
+        if self.watch_tab() == WatchTab::Community {
+            return match (&self.community_error, self.community_reading) {
+                (Some(error), _) => error,
+                (None, true) => "Reading the shared results…",
+                (None, false) => "No shared results could be read.",
+            };
+        }
         let build = self.watch_tab() == WatchTab::BuildWatch;
         let (error, reading) = if build {
             (&self.build_watch_error, self.build_watching)
@@ -180,6 +221,9 @@ impl App {
     pub(super) fn watch_rows(&self) -> Vec<MenuRow> {
         let now = history::now();
         let tab = self.watch_tab();
+        if tab == WatchTab::Community {
+            return self.community_rows(now);
+        }
         if tab == WatchTab::BuildWatch {
             let Some(report) = &self.build_watch else {
                 return Vec::new();
@@ -437,5 +481,153 @@ fn story_row(story: &Story, source: &str) -> MenuRow {
         )
     };
     row.footnote = source.to_owned();
+    row
+}
+
+/// The three sites whose numbers the collector copies, and where each is.
+const OUTSIDE: [(&str, &str, &str); 3] = [
+    ("viceboard", "ViceBoard", "https://vice.kirbybirdies.com/"),
+    ("buildwatch", "BuildWatch", buildwatch::URL),
+    ("portwatch", "PortWatch", portwatch::URL),
+];
+
+fn count(n: u32, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+impl App {
+    /// Leek Launcher's own results first, then each other site's, apart.
+    fn community_rows(&self, now: u64) -> Vec<MenuRow> {
+        let Some(community) = &self.community else {
+            return Vec::new();
+        };
+        let read = age(community.fetched, now);
+        let failed = if self.community_error.is_some() {
+            ", and the last try to refresh it failed"
+        } else {
+            ""
+        };
+        let ours = format!(
+            "From the Leek Launcher collector ({}), read {read}{failed}. These are runs that players chose to share, grouped by runtime and graphics card family, and listed once at least {} runs agree. They are not tests by the launcher's makers.",
+            report::URL.trim_end_matches("/v1/"),
+            community.min_runs
+        );
+        let mut rows = Vec::new();
+        if community.results.is_empty() {
+            let mut row = row(
+                Action::Open(String::new()),
+                "Not Enough Reports Yet".to_owned(),
+                format!("{} Needed", count(community.min_runs, "Run", "Runs")),
+                false,
+            );
+            row.about = format!(
+                "Not enough reports yet: a group appears once {} runs agree. A group is one runtime (LARP or Vodka) on one graphics card family, such as RTX 4070.\n\nReports come from players who chose Yes under Share Anonymous Run Reports on the Install page. No one is shown alone, so a group stays hidden until enough runs are in.",
+                community.min_runs
+            );
+            row.footnote = ours.clone();
+            row.group = Some("Leek Launcher Players".to_owned());
+            rows.push(row);
+        }
+        rows.extend(
+            community
+                .results
+                .iter()
+                .map(|group| group_row(group, &ours, community.min_runs)),
+        );
+        let mut sources: Vec<&str> = OUTSIDE.iter().map(|s| s.0).collect();
+        for other in &community.outside {
+            if !sources.contains(&other.source.as_str()) {
+                sources.push(&other.source);
+            }
+        }
+        for source in sources {
+            let site = OUTSIDE.iter().find(|s| s.0 == source);
+            let name = site.map_or(source, |s| s.1);
+            for result in community.outside.iter().filter(|o| o.source == source) {
+                rows.push(outside_row(result, name, site.map(|s| s.2), &read));
+            }
+        }
+        rows
+    }
+}
+
+fn group_row(group: &Group, source: &str, min_runs: u32) -> MenuRow {
+    let runtime = if group.runtime == "vodka" { "Vodka" } else { "LARP" };
+    let fps = |fps: Option<f32>| fps.map_or("No FPS Reported".to_owned(), |f| format!("{f:.1} FPS"));
+    let mut row = row(
+        Action::Open(String::new()),
+        format!("{runtime} On {}", group.gpu),
+        format!(
+            "{}, {:.0}% Crashes, {}",
+            fps(group.fps_median),
+            group.crash_rate * 100.0,
+            count(group.runs, "Run", "Runs")
+        ),
+        false,
+    );
+    row.about = format!(
+        "{runtime} on {} cards: {} shared by players of Leek Launcher.\n\nRuns: how many shared runs are in this group. A group is listed once it has at least {min_runs}.\n\nMedian FPS: {}. Half of the runs averaged more than this, half less. Menus and loading screens are not counted.\n\nSlowest 1% FPS: {}. The median of the frame rate of each run's slowest 1 in 100 frames. Far below the median FPS means stutter.\n\nCrashes: {:.0}% of the runs crashed or did not start. The rest ended cleanly or were stopped.\n\nThe graphics card family is the model number without the variant: RTX 4070 covers a 4070 and a laptop 4070.",
+        group.gpu,
+        count(group.runs, "run", "runs"),
+        fps(group.fps_median),
+        fps(group.fps_low_median),
+        group.crash_rate * 100.0
+    );
+    row.footnote = source.to_owned();
+    row.group = Some("Leek Launcher Players".to_owned());
+    row
+}
+
+fn outside_row(result: &Outside, site: &str, url: Option<&str>, read: &str) -> MenuRow {
+    let fps = result.fps.filter(|f| *f > 0.0).map(|f| format!("{f:.1} FPS"));
+    let (value, about) = match result.source.as_str() {
+        "viceboard" => {
+            let value = [
+                result.rating.map(|r| format!("{r:.1} Of 5")),
+                fps.clone(),
+                result.runs.map(|n| count(n, "Run", "Runs")),
+            ];
+            let value: Vec<_> = value.into_iter().flatten().collect();
+            (
+                value.join(", "),
+                format!(
+                    "Runs: {} runs counted by ViceBoard.\n\nAverage FPS: {}, ViceBoard's average over those runs.\n\nRating: {} on ViceBoard's scale of 1 to 5, the average of its reviews. 5 is best.\n\nCrash reviews: {} of ViceBoard's reviews mention a crash.\n\nViceBoard's own score is {}.",
+                    result.runs.map_or("an unknown number of".to_owned(), |n| n.to_string()),
+                    fps.as_deref().unwrap_or("not reported"),
+                    result.rating.map_or("no rating".to_owned(), |r| format!("{r:.1}")),
+                    result.crashes.map_or("an unknown number".to_owned(), |n| n.to_string()),
+                    result.score.map_or("not given".to_owned(), |s| format!("{s:.1} out of 100"))
+                ),
+            )
+        }
+        _ => {
+            let value = [result.score.map(|s| format!("{s:.1}%")), fps.clone()];
+            let value: Vec<_> = value.into_iter().flatten().collect();
+            (
+                value.join(", "),
+                format!(
+                    "Score: {} on {site}'s own scale of 0 to 100. It is {site}'s measure of how playable the build is, and it is not the same scale as the other sites'.\n\nAverage FPS: {}, as {site} lists it.{}",
+                    result.score.map_or("not given".to_owned(), |s| format!("{s:.1}%")),
+                    fps.as_deref().unwrap_or("not reported"),
+                    result
+                        .runs
+                        .map_or(String::new(), |n| format!("\n\nTesters: {n}, as {site} counts them."))
+                ),
+            )
+        }
+    };
+    let mut row = row(
+        Action::Open(String::new()),
+        result.name.clone(),
+        if value.is_empty() { "Nothing Listed".to_owned() } else { value },
+        false,
+    );
+    row.about = about;
+    row.footnote = format!(
+        "From {site}{}, copied on {} by the Leek Launcher collector and read {read}. The numbers are {site}'s own; Leek Launcher has no say in them. ViceBoard, BuildWatch and PortWatch each score differently, so compare builds within one site, never across sites, and never against the Leek Launcher players' results.",
+        url.map_or(String::new(), |u| format!(" ({u})")),
+        result.day
+    );
+    row.group = Some(site.to_owned());
     row
 }
