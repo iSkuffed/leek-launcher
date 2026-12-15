@@ -12,8 +12,9 @@ stage=${LEEK_PACKAGE_DIR:-$target/packaging}/windows
 version=$(sed -n 's/^version = "\([^"]*\)".*/\1/p' Cargo.toml | head -n1)
 name=leek-launcher-$version-windows-x86_64
 
-# the C runtime goes inside the exe, so a fresh PC needs nothing installed first
-RUSTFLAGS="-C target-feature=+crt-static" \
+# the C runtime goes inside the exe, so a fresh PC needs nothing installed first; the
+# remap and pdbaltpath keep the builder's home folder, so their name, out of the exe
+RUSTFLAGS="-C target-feature=+crt-static --remap-path-prefix=$HOME=build -C link-arg=/PDBALTPATH:%_PDB%" \
     cargo xwin build --release --locked --target x86_64-pc-windows-msvc
 
 rm -rf "$stage"
