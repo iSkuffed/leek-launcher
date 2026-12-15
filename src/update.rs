@@ -1,7 +1,7 @@
 //! The launcher updating itself from its GitHub releases, the way the author's
 //! Skratch does: the release's `SHA256SUMS` is signed with a minisign key, and
 //! a download only goes in once that signature and then the file's checksum
-//! both match. Ported from Skratch's `src/update.rs`, without its Windows half.
+//! both match. Ported from Skratch's `src/update.rs`.
 
 use crate::{ID, NAME, net};
 use anyhow::{Context, Result, anyhow, ensure};
@@ -18,7 +18,17 @@ use std::{
 const REPO: &str = "iSkuffed/leek-launcher";
 /// The public half of the key that signs `SHA256SUMS`.
 const PUBLIC_KEY: &str = "RWSpcZGwYdqKztk+a3RJcj0/No6dHOP74q1/j6NVGwxr8cAcjMihHFEf";
-const SUMS: &str = "SHA256SUMS";
+const SUMS: &str = if cfg!(windows) {
+    "SHA256SUMS-windows"
+} else {
+    "SHA256SUMS"
+};
+/// The release file an update is taken from ends with this.
+const ASSET_END: &str = if cfg!(windows) {
+    "windows-x86_64.zip"
+} else {
+    "x86_64.AppImage"
+};
 
 /// Set at build time by a package to the name of whatever updates the launcher
 /// there; such a build never asks GitHub for a new version.
@@ -47,13 +57,16 @@ pub enum Msg {
     Failed(String),
 }
 
-/// The AppImage this copy runs from, which an update can replace. A build run
-/// from cargo, or one a package manager installed, has none, so it can only
-/// point at the release page.
+/// The file this copy runs from, when an update can replace it: the AppImage
+/// on Linux, the exe on Windows. A Linux build run from cargo, or one a package
+/// manager installed, has none, so it can only point at the release page.
 pub fn target() -> Option<PathBuf> {
     if !cfg!(target_arch = "x86_64") || PACKAGED.is_some() {
         return None; // the only builds released; packages update themselves
     }
+    #[cfg(windows)]
+    let path = std::env::current_exe().ok();
+    #[cfg(not(windows))]
     let path = own_appimage(
         std::env::var_os("APPIMAGE").map(PathBuf::from),
         std::env::var_os("APPDIR").map(PathBuf::from),
@@ -62,8 +75,15 @@ pub fn target() -> Option<PathBuf> {
     path.filter(|path| path.is_file() && replaceable(path))
 }
 
+/// The installer puts the exe in the user's own folder.
+#[cfg(windows)]
+fn replaceable(_path: &Path) -> bool {
+    true
+}
+
 /// Whether the folder lets us put a new file over `path`; an AppImage in a
 /// system folder or on a read-only disk only gets the release page link.
+#[cfg(not(windows))]
 fn replaceable(path: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt as _;
     path.parent()
@@ -72,6 +92,7 @@ fn replaceable(path: &Path) -> bool {
         .is_some_and(|dir| unsafe { libc::access(dir.as_ptr(), libc::W_OK) } == 0)
 }
 
+#[cfg(not(windows))]
 /// `APPIMAGE` is inherited by everything an AppImage starts, so it only names
 /// our own file when this program runs from inside that AppImage's mount
 /// (`APPDIR`). Otherwise a launcher started from another AppImage (a terminal,
@@ -125,6 +146,15 @@ pub fn install(
 }
 
 static RELAUNCH: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// Removes the exe an update moved aside; Windows could not delete it while it
+/// ran.
+pub fn tidy() {
+    #[cfg(windows)]
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = fs::remove_file(exe.with_extension("exe.old"));
+    }
+}
 
 /// Called last thing in `main`, once the window has closed: starts the new
 /// copy if an update was installed.
@@ -227,7 +257,7 @@ fn expected_hash(sums: &str, name: &str) -> Option<String> {
 }
 
 fn fetch_and_swap(release: &Release, target: &Path, log: &mut dyn FnMut(String)) -> Result<()> {
-    let name = format!("{ID}-{}-x86_64.AppImage", release.version);
+    let name = format!("{ID}-{}-{ASSET_END}", release.version);
     log("Checking the release signature...".to_owned());
     let sums = fetch_text(release.url(SUMS)?)?;
     let signature = fetch_text(release.url(&format!("{SUMS}.minisig"))?)?;
@@ -255,16 +285,66 @@ fn fetch_and_swap(release: &Release, target: &Path, log: &mut dyn FnMut(String))
 
 /// Linux lets a running AppImage be renamed over; the old one stays mounted
 /// until it exits.
+#[cfg(not(windows))]
 fn swap(part: &Path, target: &Path) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(part, fs::Permissions::from_mode(0o755))?;
     fs::rename(part, target).context("put the new version in place")
 }
 
+/// Windows will not overwrite a running exe but will rename it, so the old one
+/// moves aside (`tidy` removes it at the next start).
+#[cfg(windows)]
+fn swap(part: &Path, target: &Path) -> Result<()> {
+    let fresh = target.with_extension("exe.new");
+    let unpacked = (|| -> Result<()> {
+        let mut zip = zip::ZipArchive::new(fs::File::open(part)?)?;
+        let file = format!("{ID}/{ID}.exe");
+        let mut exe = zip
+            .by_name(&file)
+            .with_context(|| format!("no {file} in the download"))?;
+        std::io::copy(&mut exe, &mut fs::File::create(&fresh)?)?;
+        Ok(())
+    })();
+    if let Err(error) = unpacked {
+        let _ = fs::remove_file(&fresh);
+        return Err(error).context("unpack the new version");
+    }
+    let old = target.with_extension("exe.old");
+    let _ = fs::remove_file(&old);
+    fs::rename(target, &old).context("move the running copy aside")?;
+    if let Err(error) = fs::rename(&fresh, target) {
+        let _ = fs::rename(&old, target);
+        let _ = fs::remove_file(&fresh);
+        return Err(error).context("put the new version in place");
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
+    #[test]
+    fn a_download_takes_the_exes_place_and_the_old_one_moves_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        let (part, exe) = (dir.path().join("part"), dir.path().join("l.exe"));
+        let mut zip = zip::ZipWriter::new(fs::File::create(&part).unwrap());
+        zip.start_file(
+            format!("{ID}/{ID}.exe"),
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+        std::io::Write::write_all(&mut zip, b"new").unwrap();
+        zip.finish().unwrap();
+        fs::write(&exe, "old").unwrap();
+        swap(&part, &exe).unwrap();
+        assert_eq!(fs::read(&exe).unwrap(), b"new");
+        assert_eq!(fs::read(exe.with_extension("exe.old")).unwrap(), b"old");
+    }
+
+    #[cfg(not(windows))]
     #[test]
     fn only_the_appimage_we_run_inside_counts() {
         let p = |s: &str| Some(PathBuf::from(s));
@@ -284,6 +364,7 @@ mod tests {
         assert_eq!(own_appimage(None, None, p("/usr/bin/l")), None);
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn only_an_appimage_in_a_writable_folder_is_replaced() {
         assert!(replaceable(

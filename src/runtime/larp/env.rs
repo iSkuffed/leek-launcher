@@ -4,6 +4,10 @@
 //! The launcher never writes `linux.env`. LARP's `linux/common.sh` keeps every
 //! `LARP_*` variable its caller set over the file's, so launch options are
 //! passed to `run.sh` as environment variables.
+//!
+//! Windows' `bin/launch.ps1` clears them instead, and reads `user.env` in
+//! LARP's folder. There the launcher keeps its own lines at the end of that
+//! file, between two comments; the player's lines are left alone.
 
 use crate::{
     config::{home, xdg},
@@ -75,7 +79,11 @@ pub const LAUNCH_OPTIONS: &[LaunchOption] = &[
     LaunchOption {
         env: "LARP_FRAME_RATE",
         label: "Frame-rate cap",
-        about: "Frames a second the game aims for. LARP's Linux script asks for 60 unless told otherwise, so set it here rather than in the settings page.",
+        about: if cfg!(windows) {
+            "Frames a second the game aims for. LARP asks for the number in its options.ini (60 as downloaded), so set it here rather than in the settings page."
+        } else {
+            "Frames a second the game aims for. LARP's Linux script asks for 60 unless told otherwise, so set it here rather than in the settings page."
+        },
         values: &["30", "40", "60", "120", "240"],
     },
     LaunchOption {
@@ -105,7 +113,11 @@ pub const LAUNCH_OPTIONS: &[LaunchOption] = &[
     LaunchOption {
         env: "LARP_PIPELINE_BLOBS",
         label: "Keep compiled pipelines",
-        about: "Yes saves the graphics setup the game has already built to disk, so later starts load it instead of building it again, which makes loading faster. No stops that, so everything is built again on every start, which is slower. This was a workaround for corrupted graphics from saved data on AMD cards with Mesa drivers, so set it to No only if you see that.",
+        about: if cfg!(windows) {
+            "Yes saves the graphics setup the game has already built to disk, so later starts load it instead of building it again, which makes loading faster. No stops that, so everything is built again on every start, which is slower. Set it to No only if you see corrupted graphics."
+        } else {
+            "Yes saves the graphics setup the game has already built to disk, so later starts load it instead of building it again, which makes loading faster. No stops that, so everything is built again on every start, which is slower. This was a workaround for corrupted graphics from saved data on AMD cards with Mesa drivers, so set it to No only if you see that."
+        },
         values: ZERO_ONE,
     },
     LaunchOption {
@@ -169,6 +181,13 @@ pub const LAUNCH_OPTIONS: &[LaunchOption] = &[
         values: ZERO_ONE,
     },
 ];
+
+/// Whether an option is about Proton or Linux, which Windows has neither of.
+pub fn linux_only(name: &str) -> bool {
+    ["LARP_LINUX_", "PROTON", "VKD3D_", "__GL_"]
+        .iter()
+        .any(|start| name.starts_with(start))
+}
 
 /// The Proton builds installed for Steam (its own and community ones), newest
 /// name first, each once.
@@ -270,23 +289,126 @@ pub fn linux_env_path() -> PathBuf {
     )
 }
 
-/// The variables of the user's `linux.env`; empty without the file.
-pub fn linux_env() -> Vars {
+/// The variables of the user's `linux.env`; empty without the file. On
+/// Windows, of the player's lines in the `user.env` in LARP's folder, `dir`.
+pub fn linux_env(dir: Option<&Path>) -> Vars {
+    if cfg!(windows) {
+        return dir
+            .and_then(|dir| std::fs::read_to_string(dir.join(USER_ENV)).ok())
+            .map(|text| parse_user_env(&own_lines(&text)))
+            .unwrap_or_default();
+    }
     std::fs::read_to_string(linux_env_path())
         .map(|text| parse_env_file(&text))
         .unwrap_or_default()
 }
 
+const USER_ENV: &str = "user.env";
+const BEGIN: &str =
+    "# set by Leek Launcher: these lines, up to the end line, are written at each start";
+const END: &str = "# end of what Leek Launcher set";
+
+/// `user.env` as `launch.ps1` reads it: `NAME=value` taken as written.
+fn parse_user_env(text: &str) -> Vars {
+    text.lines()
+        .filter_map(|line| {
+            let (name, value) = line.trim().split_once('=')?;
+            let (name, value) = (name.trim_end(), value.trim_start());
+            if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                return None;
+            }
+            let unquoted = ['"', '\'']
+                .iter()
+                .find_map(|&q| value.strip_prefix(q)?.strip_suffix(q));
+            Some((name.to_owned(), unquoted.unwrap_or(value).to_owned()))
+        })
+        .collect()
+}
+
+/// `user.env` without the lines the launcher added.
+fn own_lines(text: &str) -> String {
+    let mut ours = false;
+    let mut kept = String::new();
+    for line in text.trim_start_matches('\u{feff}').lines() {
+        match line {
+            BEGIN => ours = true,
+            END if ours => ours = false,
+            _ if !ours => {
+                kept.push_str(line);
+                kept.push('\n');
+            }
+            _ => {}
+        }
+    }
+    kept
+}
+
+/// `user.env`'s text with `vars` set at the end, so they win.
+pub fn user_env_text(base: &str, vars: &Vars) -> String {
+    let mut text = own_lines(base);
+    // a value with a line break would be read as more lines
+    let mut lines = vars
+        .iter()
+        .filter(|(_, value)| !value.contains(['\n', '\r']))
+        .peekable();
+    if lines.peek().is_some() {
+        text.push_str(&format!("{BEGIN}\n"));
+        for (name, value) in lines {
+            text.push_str(&format!("{name}={value}\n"));
+        }
+        text.push_str(&format!("{END}\n"));
+    }
+    text
+}
+
+/// Writes text for Windows PowerShell, which takes a file without a mark for
+/// the system's old character set.
+pub(super) fn write_for_powershell(path: &Path, text: &str) -> std::io::Result<()> {
+    let mark = if text.is_ascii() { "" } else { "\u{feff}" };
+    std::fs::write(path, format!("{mark}{text}"))
+}
+
+/// Puts `vars` into the `user.env` in `dir`. A file that cannot be read as
+/// UTF-8 is an error and stays as it is.
+pub fn write_user_env(dir: &Path, vars: &Vars) -> std::io::Result<()> {
+    let path = dir.join(USER_ENV);
+    let old = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(error),
+    };
+    let text = user_env_text(&old, vars);
+    if text == old.trim_start_matches('\u{feff}') {
+        return Ok(());
+    }
+    write_for_powershell(&path, &text)
+}
+
+/// A variable as the launcher's own environment has it. Windows' `launch.ps1`
+/// clears every `LARP_*` there.
+fn inherited(var: &str) -> Option<String> {
+    if cfg!(windows) && var.starts_with("LARP_") {
+        return None;
+    }
+    std::env::var(var).ok()
+}
+
 /// A variable as `run.sh` will see it before its own defaults.
 fn lookup(var: &str, linux_env: &Vars) -> Option<String> {
-    std::env::var(var)
-        .ok()
+    inherited(var)
         .or_else(|| linux_env.get(var).cloned())
         .filter(|v| !v.is_empty())
 }
 
 /// LARP's data home, `~/.local/share/larp` unless moved.
-pub fn data_home(linux_env: &Vars) -> PathBuf {
+pub fn data_home(linux_env: &Vars, dir: Option<&Path>) -> PathBuf {
+    // ponytail: Windows keeps data\ in LARP's own folder; a LARP_DATA_DIR moved
+    // elsewhere in user.env is not followed
+    if cfg!(windows)
+        && let Some(dir) = dir
+    {
+        return dir.to_owned();
+    }
     lookup("LARP_LINUX_DATA", linux_env)
         .or_else(|| lookup("LARP_HOME", linux_env))
         .map(|dir| dir.replace("$HOME", &home().to_string_lossy()).into())
@@ -320,6 +442,7 @@ impl Source {
         match self {
             Source::Launcher => "LL",
             Source::Environment => "env",
+            Source::LinuxEnv if cfg!(windows) => "user.env",
             Source::LinuxEnv => "environment",
             Source::RunScript => "LARP default",
         }
@@ -329,10 +452,30 @@ impl Source {
         match self {
             Source::Launcher => "your launch options",
             Source::Environment => "the launcher's environment",
+            Source::LinuxEnv if cfg!(windows) => "your user.env file",
             Source::LinuxEnv => "the environment",
             Source::RunScript => "LARP's defaults",
         }
     }
+}
+
+/// What Windows' `launch.ps1` shows as set: the frame-rate cap of its
+/// `options.ini`, which sits in LARP's folder.
+fn windows_default(var: &str, dir: &Path) -> Option<&'static str> {
+    if var != "LARP_FRAME_RATE" {
+        return None;
+    }
+    let text = std::fs::read_to_string(dir.join("options.ini")).unwrap_or_default();
+    let set = text.lines().find_map(|line| {
+        let line = line.split([';', '#']).next()?;
+        let (key, value) = line.split_once('=')?;
+        (key.trim() == "frame_rate").then(|| value.trim())
+    });
+    Some(match set {
+        Some("30") => "30",
+        Some("40") => "40",
+        _ => "60",
+    })
 }
 
 /// What `run.sh` sets on its own when a variable is still unset. It depends on
@@ -373,13 +516,16 @@ pub fn effective(
     if let Some(value) = launch.get(var) {
         return Some((value.clone(), Source::Launcher));
     }
-    if let Ok(value) = std::env::var(var)
+    if let Some(value) = inherited(var)
         && !value.is_empty()
     {
         return Some((value, Source::Environment));
     }
     if let Some(value) = linux_env.get(var).filter(|v| !v.is_empty()) {
         return Some((value.clone(), Source::LinuxEnv));
+    }
+    if cfg!(windows) {
+        return windows_default(var, data_home).map(|v| (v.to_owned(), Source::RunScript));
     }
     let nvidia = Path::new("/proc/driver/nvidia/version").exists();
     // Vodka's run.sh sets no values of its own
@@ -596,6 +742,21 @@ mod tests {
         assert_eq!(value(None), "xinput1_4=n,b");
         assert_eq!(value(Some("dxgi=n,b")), "dxgi=n,b;xinput1_4=n,b");
         assert_eq!(value(Some("xinput1_4=b")), "xinput1_4=b");
+    }
+
+    #[test]
+    fn user_env_keeps_the_players_lines_and_the_launchers_come_after() {
+        let mine = "# mine\nLARP_HDR=1\nDXVK_HUD = \"fps\"\n";
+        let set = user_env_text(mine, &vars(&[("LARP_HDR", "0"), ("A", "x\ny")]));
+        assert_eq!(set, format!("{mine}{BEGIN}\nLARP_HDR=0\n{END}\n"));
+        // the next start replaces the launcher's lines, and only those
+        let again = user_env_text(&set.replace('\n', "\r\n"), &vars(&[("B", "2")]));
+        assert_eq!(again, format!("{mine}{BEGIN}\nB=2\n{END}\n"));
+        assert_eq!(user_env_text(&again, &Vars::new()), mine);
+        assert_eq!(
+            parse_user_env(&own_lines(&set)),
+            vars(&[("LARP_HDR", "1"), ("DXVK_HUD", "fps")])
+        );
     }
 
     #[test]

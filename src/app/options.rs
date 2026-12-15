@@ -220,6 +220,10 @@ fn video_option_group(var: &str) -> Option<&'static str> {
 
 impl App {
     pub(super) fn amd_selected(&self) -> bool {
+        if cfg!(windows) {
+            let gpus = launcher::host::gpu_names();
+            return (gpus.contains("amd") || gpus.contains("radeon")) && !gpus.contains("nvidia");
+        }
         let entry = self.config.entry();
         let selected = env::effective(
             "LARP_LINUX_GPU",
@@ -251,6 +255,9 @@ impl App {
     }
 
     fn nvidia_selected(&self) -> bool {
+        if cfg!(windows) {
+            return launcher::host::gpu_names().contains("nvidia");
+        }
         let entry = self.config.entry();
         let selected = env::effective(
             "LARP_LINUX_GPU",
@@ -421,7 +428,8 @@ impl App {
             .enumerate()
             .filter_map(|(n, option)| {
                 let group = video_option_group(option.env)?;
-                if (amd_only_option(option.env) && !self.amd_selected())
+                if (cfg!(windows) && env::linux_only(option.env))
+                    || (amd_only_option(option.env) && !self.amd_selected())
                     || (nvidia_only_option(option.env) && !self.nvidia_selected())
                     || self.settings.has_env(option.env)
                     || is_hidden(option.env, hidden, upscaler.as_deref())
@@ -474,7 +482,9 @@ impl App {
             crash.about
         );
         // Vodka's stderr stays in play.log, so it has no crash log to keep
+        // Windows has neither GameMode nor a separate error stream to keep
         let mut rows = match self.config.runtime {
+            _ if cfg!(windows) => Vec::new(),
             Runtime::Larp => vec![gamemode, crash],
             Runtime::Vodka => vec![gamemode],
         };
@@ -486,6 +496,7 @@ impl App {
                 .enumerate()
                 .filter(|(_, o)| {
                     !is_hidden(o.env, hidden.as_deref(), upscaler.as_deref())
+                        && !(cfg!(windows) && env::linux_only(o.env))
                         && !(self.config.runtime == Runtime::Vodka && vodka::UNUSED.contains(&o.env))
                         && !(amd_only_option(o.env) && !self.amd_selected())
                         && !(nvidia_only_option(o.env) && !self.nvidia_selected())
@@ -495,7 +506,7 @@ impl App {
                 .map(|(n, option)| self.launch_option_row(n, option)),
         );
         // Environment variables that have no row of their own
-        rows.extend(env::extra_names(&self.linux_env).into_iter().filter(|name| !self.settings.has_env(name) && !dead_option(name)).map(|name| {
+        rows.extend(env::extra_names(&self.linux_env).into_iter().filter(|name| !self.settings.has_env(name) && !dead_option(name) && !(cfg!(windows) && env::linux_only(name))).map(|name| {
             let fallback = self.without_launcher(name);
             MenuRow {
                 action: Action::Var(name.to_owned()),

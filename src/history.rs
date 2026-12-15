@@ -86,6 +86,12 @@ fn read_log(text: &str) -> Report {
     for line in text.lines() {
         if let Some(rest) = line.strip_prefix("[larp exited with code ") {
             report.exit = rest.split(']').next().and_then(|c| c.trim().parse().ok());
+        } else if let Some(code) = line
+            .strip_prefix("exit ")
+            .and_then(|c| c.trim().parse().ok())
+        {
+            // how LARP's Windows launch.ps1 says it
+            report.exit = Some(code);
         } else if let Some(rest) = line.strip_prefix("larp ") {
             if report.build.is_empty() {
                 report.build = without_note(rest.trim());
@@ -159,20 +165,24 @@ pub fn is_open(state: &Path) -> bool {
     state.join(OPEN).is_file()
 }
 
-/// Files the open run from what `log` says. `failed` is whether the launch
-/// script itself ended badly, when the launcher saw it end.
-pub fn finish(state: &Path, log: &Path, failed: bool) -> std::io::Result<()> {
+/// Files the open run from what `logs` say (on Windows the game's log and the
+/// launch script's are apart). `failed` is whether the launch script itself
+/// ended badly, when the launcher saw it end.
+pub fn finish(state: &Path, logs: &[&Path], failed: bool) -> std::io::Result<()> {
     let marker = state.join(OPEN);
     let open = std::fs::read_to_string(&marker)?;
     // whatever happens next, this run is not tried again
     std::fs::remove_file(&marker)?;
     let open: Open = serde_json::from_str(&open)?;
-    let bytes = std::fs::read(log)?;
-    let report = read_log(&crate::game::without_colors(&String::from_utf8_lossy(&bytes)));
-    let ended = std::fs::metadata(log)?
-        .modified()?
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
+    let (mut text, mut ended) = (String::new(), 0);
+    for log in logs {
+        let bytes = std::fs::read(log)?;
+        text.push_str(&String::from_utf8_lossy(&bytes));
+        text.push('\n');
+        let at = std::fs::metadata(log)?.modified()?;
+        ended = ended.max(at.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()));
+    }
+    let report = read_log(&crate::game::without_colors(&text));
     append(state, &run(open, ended, report, failed))
 }
 
@@ -213,20 +223,17 @@ fn stamp(line: &str) -> Option<u64> {
     let time = line
         .split(|c: char| !(c.is_ascii_digit() || matches!(c, '-' | 'T' | ':')))
         .find(|t| t.len() == 19 && t.as_bytes()[10] == b'T')?;
-    let mut parts = time.split(['-', 'T', ':']).map(|p| p.parse::<i32>().ok());
+    let mut parts = time.split(['-', 'T', ':']).map(|p| p.parse::<i64>().ok());
     let mut next = || parts.next().flatten();
-    // SAFETY: `tm` is plain data, and `timegm` only reads and tidies it
-    let at = unsafe {
-        let mut tm: libc::tm = std::mem::zeroed();
-        tm.tm_year = next()? - 1900;
-        tm.tm_mon = next()? - 1;
-        tm.tm_mday = next()?;
-        tm.tm_hour = next()?;
-        tm.tm_min = next()?;
-        tm.tm_sec = next()?;
-        libc::timegm(&mut tm)
-    };
-    u64::try_from(at).ok()
+    let (year, month, day) = (next()?, next()?, next()?);
+    let (hour, minute, second) = (next()?, next()?, next()?);
+    // days since 1970 of a date (Howard Hinnant's days_from_civil), with the
+    // year starting in March so the leap day is its last
+    let year = year - i64::from(month < 3);
+    let (era, of_era) = (year.div_euclid(400), year.rem_euclid(400));
+    let of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    let days = era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468;
+    u64::try_from(days * 86_400 + hour * 3600 + minute * 60 + second).ok()
 }
 
 /// Files runs from saved logs, leaving out any already recorded. Returns how
@@ -291,7 +298,10 @@ fn local(at: u64) -> libc::tm {
     // SAFETY: both pointers are to live locals, and `tm` is plain data
     unsafe {
         let mut tm: libc::tm = std::mem::zeroed();
+        #[cfg(not(windows))]
         libc::localtime_r(&at, &mut tm);
+        #[cfg(windows)]
+        libc::localtime_s(&mut tm, &at);
         tm
     }
 }
@@ -338,6 +348,14 @@ settings       Z:\\settings.ini: 3 of 115 options set: language=en, frame_rate=6
 \u{1b}[32m INFO\u{1b}[0m host: 30.0 fps, 33.3 ms/frame (1.4 ms preparing), 5348 draws/frame; y
 [larp exited with code 0]
 ";
+
+    #[test]
+    fn windows_exit_lines_and_log_times_are_read() {
+        assert_eq!(read_log("exit 3\n").exit, Some(3));
+        assert_eq!(read_log("exit early\n").exit, None);
+        assert_eq!(stamp("2026-03-01T00:00:00Z x"), Some(1_772_323_200));
+        assert_eq!(stamp("2028-02-29T23:59:59Z x"), Some(1_835_481_599));
+    }
 
     #[test]
     fn vodkas_log_lines_carry_a_time_and_a_target() {
@@ -390,7 +408,7 @@ settings       Z:\\settings.ini: 3 of 115 options set: language=en, frame_rate=6
             };
             begin(&dir, &open).unwrap();
             assert!(is_open(&dir));
-            finish(&dir, &log, false).unwrap();
+            finish(&dir, &[&log], false).unwrap();
             assert!(!is_open(&dir));
         }
         std::fs::write(&log, "error: no proton\n").unwrap();
@@ -399,7 +417,7 @@ settings       Z:\\settings.ini: 3 of 115 options set: language=en, frame_rate=6
             ..Open::default()
         };
         begin(&dir, &open).unwrap();
-        finish(&dir, &log, true).unwrap();
+        finish(&dir, &[&log], true).unwrap();
         let runs = load(&dir);
         assert_eq!(runs.len(), 3);
         assert_eq!(runs[0].outcome, Outcome::DidNotStart);

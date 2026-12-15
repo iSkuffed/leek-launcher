@@ -189,11 +189,11 @@ pub struct App {
     message: String,
 }
 
-/// A path with the home folder written `~`.
+/// A path with the home folder written `~`, where that means something.
 fn short(path: &Path) -> String {
     match path.strip_prefix(config::home()) {
-        Ok(rest) => format!("~/{}", rest.display()),
-        Err(_) => path.display().to_string(),
+        Ok(rest) if !cfg!(windows) => format!("~/{}", rest.display()),
+        _ => path.display().to_string(),
     }
 }
 
@@ -213,11 +213,11 @@ impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, paths: Paths, options: Options) -> Self {
         style::install(&cc.egui_ctx);
         let (mut config, problem) = config::load(&paths.config);
-        let linux_env = config.runtime.linux_env();
-        let data_home = options
-            .data_dir
-            .clone()
-            .unwrap_or_else(|| config.runtime.data_home(&linux_env));
+        let linux_env = config.runtime.linux_env(config.entry().dir.as_deref());
+        let data_home = options.data_dir.clone().unwrap_or_else(|| {
+            let dir = config.entry().dir.as_deref();
+            config.runtime.data_home(dir, &linux_env)
+        });
         // someone who already has LARP and the game keeps what they set
         let home = config::home();
         let builds = config.runtime.detect(&home);
@@ -276,6 +276,10 @@ impl App {
             receiver,
             message,
         };
+        // adopting may have just named the folder
+        if cfg!(windows) {
+            app.follow_folder();
+        }
         app.runs = launcher::history::load(&app.paths.state);
         app.go(page);
         if !app.config.update_check_off {
@@ -303,7 +307,22 @@ impl App {
         }
     }
 
+    /// Reads the player's env file and the data folder again. On Windows both
+    /// are in the runtime's folder, so they change with it.
+    fn follow_folder(&mut self) {
+        let runtime = self.config.runtime;
+        let dir = self.config.entry().dir.as_deref();
+        self.linux_env = runtime.linux_env(dir);
+        self.data_home = self
+            .data_override
+            .clone()
+            .unwrap_or_else(|| runtime.data_home(dir, &self.linux_env));
+    }
+
     fn save_config(&mut self) {
+        if cfg!(windows) {
+            self.follow_folder();
+        }
         if let Err(error) = config::save(&self.paths.config, &self.config) {
             self.message = format!("Not saved: {error:#}");
         }
@@ -555,11 +574,7 @@ impl App {
             return;
         }
         self.config.runtime = runtime;
-        self.linux_env = runtime.linux_env();
-        self.data_home = self
-            .data_override
-            .clone()
-            .unwrap_or_else(|| runtime.data_home(&self.linux_env));
+        self.follow_folder();
         let home = config::home();
         self.builds = runtime.detect(&home);
         self.config.adopt(&self.builds, &home, &self.linux_env);

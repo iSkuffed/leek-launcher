@@ -8,7 +8,7 @@ use launcher::{
     runtime::{Runtime, larp::{env, vise}},
 };
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Child,
     time::{Duration, Instant},
 };
@@ -48,6 +48,8 @@ impl App {
             return;
         }
         play.looked = Some(Instant::now());
+        let game_log = self.game_log();
+        let play = &mut self.play;
         play.seen = self.config.runtime.running();
         if let Some((task, child)) = &mut play.child
             && let Ok(Some(status)) = child.try_wait()
@@ -65,17 +67,31 @@ impl App {
             play.child = None;
         }
         if let Some(log) = &play.log {
-            play.tail = game::tail(log, 10);
+            play.tail = game::tail(game_log.as_deref().unwrap_or(log), 10);
         }
         // a run is over once neither our script nor any game is there; this
         // also files one that outlived an earlier launcher
         let state = &self.paths.state;
         if !play.seen && !matches!(play.child, Some((Task::Game, _))) && history::is_open(state) {
-            if let Err(error) = history::finish(state, &state.join("play.log"), play.failed) {
+            let script_log = state.join("play.log");
+            let logs: Vec<&Path> = [Some(script_log.as_path()), game_log.as_deref()]
+                .into_iter()
+                .flatten()
+                .collect();
+            if let Err(error) = history::finish(state, &logs, play.failed) {
                 self.message = format!("This run was not recorded: {error}");
             }
             self.runs = history::load(state);
         }
+    }
+
+    /// The game's own log, where the runtime keeps one and has written to it.
+    fn game_log(&self) -> Option<PathBuf> {
+        let dir = self.config.entry().dir.as_deref()?;
+        self.config
+            .runtime
+            .game_log(dir)
+            .filter(|log| log.metadata().is_ok_and(|file| file.len() > 0))
     }
 
     /// Why Play cannot start, if it cannot.
@@ -202,8 +218,11 @@ impl App {
                 ("vise", yes(vise)),
                 ("runtime", self.config.runtime.name().to_owned()),
             ]
+            .into_iter()
+            // Windows has neither
+            .filter(|(name, _)| !cfg!(windows) || !matches!(*name, "proton" | "gamemode"))
             .map(|(name, value)| (name.to_owned(), value))
-            .into(),
+            .collect(),
         }
     }
 
@@ -381,7 +400,8 @@ impl App {
                     && ui
                         .button(RichText::new("OPEN LOG").font(style::head(20.0)))
                         .clicked()
-                    && let Err(error) = std::process::Command::new("xdg-open").arg(log).spawn()
+                    && let Err(error) =
+                        launcher::host::open(self.game_log().as_ref().unwrap_or(log))
                 {
                     self.message = format!("Could not open the log: {error}");
                 }
@@ -450,7 +470,7 @@ impl App {
             self.fetch_releases(true);
         }
         if let Some(page) = open
-            && let Err(error) = std::process::Command::new("xdg-open").arg(page).spawn()
+            && let Err(error) = launcher::host::open(page)
         {
             self.message = format!("Could not open the page: {error}");
         }

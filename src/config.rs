@@ -97,10 +97,18 @@ pub struct Adopted {
 const FILE: &str = "config.toml";
 
 pub fn home() -> PathBuf {
-    std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from)
+    let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    std::env::var_os(var).map_or_else(|| PathBuf::from("/"), PathBuf::from)
 }
 
+/// An XDG folder; on Windows the settings go in `%APPDATA%` and everything
+/// else in `%LOCALAPPDATA%`.
 pub fn xdg(var: &str, fallback: &str) -> PathBuf {
+    let var = match var {
+        "XDG_CONFIG_HOME" if cfg!(windows) => "APPDATA",
+        _ if cfg!(windows) => "LOCALAPPDATA",
+        var => var,
+    };
     match std::env::var_os(var) {
         Some(dir) if !dir.is_empty() => PathBuf::from(dir),
         _ => home().join(fallback),
@@ -115,7 +123,13 @@ pub fn load(dir: &Path) -> (Config, Option<String>) {
         return (Config::default(), None);
     };
     match toml::from_str::<Config>(&text) {
-        Ok(config) => (config, None),
+        Ok(mut config) => {
+            // a file brought over from Linux may name a runtime Windows lacks
+            if !Runtime::ALL.contains(&config.runtime) {
+                config.runtime = Runtime::default();
+            }
+            (config, None)
+        }
         Err(error) => {
             let aside = dir.join("config.toml.bad");
             let _ = std::fs::rename(&path, &aside);
@@ -136,7 +150,8 @@ pub fn save(dir: &Path, config: &Config) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
+// the fixtures are Linux ones, and Windows has LARP only
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

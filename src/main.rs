@@ -1,3 +1,6 @@
+// no console window behind the app on Windows
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 mod app;
 mod style;
 
@@ -7,8 +10,13 @@ use launcher::{ID, NAME, config::xdg, update};
 use std::path::PathBuf;
 
 fn usage() -> String {
+    let data = if cfg!(windows) {
+        "the one in LARP's folder"
+    } else {
+        "~/.local/share/larp"
+    };
     format!(
-        "{NAME}\n\n  --config-dir <dir>  keep the launcher's config and logs here\n  --data-dir <dir>    use this as LARP's data folder instead of ~/.local/share/larp\n  --page <name>       open on play, settings, options, controls, install or history\n  --print-launch      print what Play would run and its added environment, then exit
+        "{NAME}\n\n  --config-dir <dir>  keep the launcher's config and logs here\n  --data-dir <dir>    use this as LARP's data folder instead of {data}\n  --page <name>       open on play, settings, options, controls, install or history\n  --print-launch      print what Play would run and its added environment, then exit
   --import-logs <dir>  add the saved game logs in this folder to Run History, then exit
   --prompts <mode>    show the hints for pad or keyboard, and ignore the pad (for screenshots)"
     )
@@ -22,8 +30,9 @@ fn print_launch(dir: &std::path::Path, data: Option<&std::path::Path>) -> anyhow
     let exe = config.game_exe.as_deref().context("no game is set")?;
     let plan = config.runtime.plan(dir, exe, entry, data)?;
     print!(
-        "{}bash {}",
+        "{}{} {}",
         if plan.gamemode { "gamemoderun " } else { "" },
+        launcher::game::SHELL,
         plan.script.display()
     );
     for arg in &plan.args {
@@ -49,7 +58,7 @@ fn print_launch(dir: &std::path::Path, data: Option<&std::path::Path>) -> anyhow
 fn main() -> anyhow::Result<()> {
     // glibc keeps big freed buffers (decoded pictures) for itself unless they
     // are mapped on their own, which hands them back when freed
-    #[cfg(target_env = "gnu")]
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
     // SAFETY: sets an allocator number, before any thread starts
     unsafe {
         libc::mallopt(libc::M_MMAP_THRESHOLD, 128 * 1024);
@@ -106,6 +115,7 @@ fn main() -> anyhow::Result<()> {
     if options.print_launch {
         return print_launch(&paths.config, options.data_dir.as_deref());
     }
+    update::tidy();
     let native = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size(app::chrome::DESIGN)
