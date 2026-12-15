@@ -136,7 +136,30 @@ fn main() -> anyhow::Result<()> {
         Box::new(|cc| Ok(Box::new(app::App::new(cc, paths, options)))),
     )
     .map_err(|e| anyhow::anyhow!("the window could not open: {e}"));
+    // the Windows build has no console, so without this a failed start shows nothing at all
+    #[cfg(windows)]
+    if let Err(e) = &result {
+        alert(&format!(
+            "{NAME} could not open its window. Installing the newest driver for your graphics card usually fixes this.\n\nDetails: {e}"
+        ));
+    }
     // an update installed while it ran takes over now
     update::relaunch_if_asked();
     result
+}
+
+#[cfg(windows)]
+fn alert(text: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MessageBoxW};
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let (text, title) = (wide(text), wide(NAME));
+    // SAFETY: both strings end in a zero and live through the call
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            title.as_ptr(),
+            MB_ICONERROR,
+        )
+    };
 }
