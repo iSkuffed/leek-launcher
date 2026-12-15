@@ -758,6 +758,13 @@ impl App {
         if self.page == Page::Settings
             && ctx.memory(|memory| memory.has_focus(egui::Id::new("settings-search")))
         {
+            if ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter)) {
+                let matches = self.settings_search_matches();
+                if matches.len() > 1 {
+                    self.settings_search_match = (self.settings_search_match + 1) % matches.len();
+                    self.jump_to_setting();
+                }
+            }
             return;
         }
         let music_focused = self.music.has_focus(ctx);
@@ -1102,6 +1109,7 @@ impl App {
                                     .id(egui::Id::new("settings-search"))
                                     .font(style::body(16.0))
                                     .desired_width(174.0)
+                                    .return_key(None)
                                     .frame(false),
                             )
                             .on_hover_text("Search Settings")
@@ -1110,7 +1118,6 @@ impl App {
                     })
                     .inner;
                 search_changed = search.changed();
-                advance = search.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
                 if !self.settings_search.trim().is_empty() {
                     let count = matches.len();
                     let status = if count == 0 {
