@@ -105,6 +105,7 @@ impl App {
                     flag: false,
                     footnote: String::new(),
                     can_reset: self.pinned.is_some(),
+                    lock: None,
                     group: None,
                 }
             })

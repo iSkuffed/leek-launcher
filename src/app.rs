@@ -79,7 +79,7 @@ const PAGES: [(Page, Option<Icon>, &str); 7] = [
     (Page::Controls, Some(Icon::Controls), "Controls"),
     (Page::Install, Some(Icon::Install), "Install"),
     (Page::History, Some(Icon::History), "Run History"),
-    (Page::PortWatch, Some(Icon::Watch), "Port Watch"),
+    (Page::PortWatch, Some(Icon::Watch), "Scoreboard"),
 ];
 
 /// What a row changes.
@@ -114,6 +114,8 @@ struct MenuRow {
     footnote: String,
     /// Whether this row currently has a value to reset.
     can_reset: bool,
+    /// A badge drawn after the label, such as PRIV, with what it means as its tooltip.
+    lock: Option<String>,
     /// Optional in-page category heading, used by Game Settings.
     group: Option<String>,
 }
@@ -1118,6 +1120,7 @@ impl App {
                                 selected && self.side.is_none(),
                                 row.flag,
                                 row.can_reset,
+                                row.lock.as_deref(),
                             );
                             if selected && self.scroll_to_selected {
                                 response.scroll_to_me(None);

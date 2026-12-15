@@ -243,6 +243,7 @@ impl App {
                 flag: false,
                 footnote: String::new(),
                 can_reset: false,
+                lock: None,
             }];
         }
         let running = self.game_running().then(|| {
@@ -286,6 +287,7 @@ impl App {
                 flag: false,
                 footnote: footnote(option_shown(option, &default)),
                 can_reset: true,
+                lock: None,
             }
         };
         if self.tab == 0 {
@@ -307,6 +309,7 @@ impl App {
                 flag: pending.is_some(),
                 footnote: footnote(Profile::Classic.label().to_owned()),
                 can_reset: true,
+                lock: None,
             }];
             rows.extend(
                 [
@@ -369,6 +372,7 @@ impl App {
                     flag,
                     footnote: footnote(key_list(&default)),
                     can_reset: true,
+                    lock: None,
                 }
             })
             .collect()

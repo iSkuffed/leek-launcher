@@ -777,6 +777,7 @@ impl App {
                     flag,
                     footnote,
                     can_reset: true,
+                    lock: None,
                     group: video_group(item).map(str::to_owned),
                 }
             })

@@ -1,9 +1,11 @@
-//! Port Watch: PortWatch VI's ranking of GTA VI port builds and its news log,
+//! Scoreboard: PortWatch VI's ranking of GTA VI port builds and its news log,
 //! and BuildWatch VI's own ranking, each read once an hour from its site so
 //! the sites never have to be opened. The two score differently, so they are
-//! kept as separate lists and their scores are never mixed. A fourth tab holds
-//! what players of this launcher shared, with ViceBoard's, BuildWatch's and
-//! PortWatch's own numbers beside them, each credited and each kept apart.
+//! kept as separate lists and their scores are never mixed. The first tab joins
+//! every site's numbers by name, and the second holds what players of this
+//! launcher shared, each credited and each kept apart.
+
+use std::collections::HashMap;
 
 use super::{Action, App, Done, MenuRow};
 use crate::style::{Control, Event};
@@ -13,22 +15,24 @@ use launcher::{
     report::{self, Community, Group, Outside},
 };
 
-/// The lists of the Port Watch page, one tab each.
+/// The lists of the Scoreboard page, one tab each.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum WatchTab {
+    Combined,
+    Players,
     PortBuilds,
     PortNews,
     BuildWatch,
-    Community,
 }
 
 impl WatchTab {
     pub(super) fn name(self) -> &'static str {
         match self {
+            Self::Combined => "All Sources Combined",
+            Self::Players => "Leek Launcher",
             Self::PortBuilds => "PortWatch Builds",
             Self::PortNews => "PortWatch News",
             Self::BuildWatch => "BuildWatch Builds",
-            Self::Community => "Community Results",
         }
     }
 }
@@ -171,12 +175,11 @@ impl App {
     /// The tabs that have something to show. A tracker that has nothing yet
     /// keeps one tab, which says why (still reading, or the error).
     pub(super) fn watch_tabs(&self) -> Vec<WatchTab> {
-        let mut tabs = vec![WatchTab::PortBuilds];
+        let mut tabs = vec![WatchTab::Combined, WatchTab::Players, WatchTab::PortBuilds];
         if self.watch.as_ref().is_some_and(|r| !r.stories.is_empty()) {
             tabs.push(WatchTab::PortNews);
         }
         tabs.push(WatchTab::BuildWatch);
-        tabs.push(WatchTab::Community);
         tabs
     }
 
@@ -187,7 +190,7 @@ impl App {
 
     /// What the page says while the tab has no rows.
     pub(super) fn watch_empty(&self) -> &str {
-        if self.watch_tab() == WatchTab::Community {
+        if matches!(self.watch_tab(), WatchTab::Combined | WatchTab::Players) {
             return match (&self.community_error, self.community_reading) {
                 (Some(error), _) => error,
                 (None, true) => "Reading the shared results…",
@@ -221,7 +224,10 @@ impl App {
     pub(super) fn watch_rows(&self) -> Vec<MenuRow> {
         let now = history::now();
         let tab = self.watch_tab();
-        if tab == WatchTab::Community {
+        if tab == WatchTab::Combined {
+            return self.combined_tab(now);
+        }
+        if tab == WatchTab::Players {
             return self.community_rows(now);
         }
         if tab == WatchTab::BuildWatch {
@@ -298,6 +304,7 @@ fn row(action: Action, label: String, value: String, open: bool) -> MenuRow {
         flag: false,
         footnote: String::new(),
         can_reset: false,
+        lock: None,
         group: None,
     }
 }
@@ -328,6 +335,7 @@ fn build_row(build: &Build, source: &str) -> MenuRow {
             "\n\nOpen goes to the project's page in your browser."
         }
     );
+    row.lock = private_badge(build.status == "Private", "PortWatch");
     if matches!(build.status.as_str(), "Retired" | "Offline") {
         row.warning = Some("This build may no longer be available.".to_owned());
     }
@@ -436,6 +444,7 @@ fn bw_row(build: &buildwatch::Build, source: &str, split: bool) -> MenuRow {
         "\n\nOpen goes to the page BuildWatch gives for this build, in your browser. It may be a repository, a download page or a chat server."
     };
     row.about = about;
+    row.lock = private_badge(build.status == "Private", "BuildWatch");
     if build.upcoming {
         row.warning = Some(
             "BuildWatch lists this build as coming soon. It is not yet in BuildWatch's race."
@@ -484,12 +493,207 @@ fn story_row(story: &Story, source: &str) -> MenuRow {
     row
 }
 
-/// The three sites whose numbers the collector copies, and where each is.
-const OUTSIDE: [(&str, &str, &str); 3] = [
-    ("viceboard", "ViceBoard", "https://vice.kirbybirdies.com/"),
-    ("buildwatch", "BuildWatch", buildwatch::URL),
-    ("portwatch", "PortWatch", portwatch::URL),
-];
+/// The PRIV badge and its tooltip, for a build a site lists as not public.
+fn private_badge(private: bool, site: &str) -> Option<String> {
+    private.then(|| {
+        format!("PRIV: this build is not public, as {site} lists it. Its status and details are in the panel on the right.")
+    })
+}
+
+/// A runner in the combined view: its numbers from each site, joined on its name.
+struct Combined {
+    name: String,
+    score: Option<f32>,
+    fps: Option<f32>,
+    rating: Option<f32>,
+    crashes: Option<u32>,
+    seen: Vec<&'static str>,
+}
+
+/// The name a runner is joined on, as the site does it: no brackets, no version
+/// numbers, lower case, letters and digits only.
+fn runner_key(name: &str) -> String {
+    let mut plain = String::new();
+    let mut depth = 0;
+    for c in name.chars() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth = (depth - 1).max(0),
+            _ if depth == 0 => plain.push(c),
+            _ => {}
+        }
+    }
+    plain
+        .split_whitespace()
+        .filter(|word| !is_version(word))
+        .collect::<String>()
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+/// "0.7.2" or "v1.2": a version number, which is dropped from a runner's name.
+fn is_version(word: &str) -> bool {
+    let word = word.strip_prefix(['v', 'V']).unwrap_or(word);
+    let parts: Vec<&str> = word.split('.').collect();
+    parts.len() >= 2
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// One runner from one site: its best score, then its most runs, as the site keeps it.
+fn best<'a>(rows: impl Iterator<Item = &'a Outside>) -> HashMap<String, &'a Outside> {
+    let mut map: HashMap<String, &'a Outside> = HashMap::new();
+    for row in rows {
+        let key = runner_key(&row.name);
+        let beats = map.get(&key).is_none_or(|old| {
+            let (score, old_score) = (row.score.unwrap_or(0.0), old.score.unwrap_or(0.0));
+            score > old_score
+                || (score == old_score && row.runs.unwrap_or(0) > old.runs.unwrap_or(0))
+        });
+        if beats {
+            map.insert(key, row);
+        }
+    }
+    map
+}
+
+/// The average of the numbers there are; None when no site has one.
+fn mean(values: &[Option<f32>]) -> Option<f32> {
+    let known: Vec<f32> = values.iter().flatten().copied().collect();
+    (!known.is_empty()).then(|| known.iter().sum::<f32>() / known.len() as f32)
+}
+
+/// Every runner the sites and our players know, joined by name, best score first.
+fn combined_rows(community: &Community) -> Vec<Combined> {
+    let from = |site: &str| best(community.outside.iter().filter(|o| o.source == site));
+    let (vice, bw, pw) = (from("viceboard"), from("buildwatch"), from("portwatch"));
+    // our own runs per runtime, weighted by runs, so they join the same way
+    let mut own: HashMap<&str, (u32, f32)> = HashMap::new();
+    for group in &community.results {
+        if let Some(fps) = group.fps_median {
+            let key = if group.runtime == "vodka" { "vodka" } else { "larpcity" };
+            let total = own.entry(key).or_default();
+            total.0 += group.runs;
+            total.1 += fps * group.runs as f32;
+        }
+    }
+    let mut keys: Vec<String> = vice
+        .keys()
+        .chain(bw.keys())
+        .chain(pw.keys())
+        .cloned()
+        .collect();
+    keys.extend(own.keys().map(|k| k.to_string()));
+    keys.sort();
+    keys.dedup();
+    let mut rows: Vec<Combined> = keys
+        .into_iter()
+        .map(|key| {
+            let (v, b, p) = (
+                vice.get(&key).copied(),
+                bw.get(&key).copied(),
+                pw.get(&key).copied(),
+            );
+            let ours = own
+                .get(key.as_str())
+                .filter(|t| t.0 > 0)
+                .map(|t| t.1 / t.0 as f32);
+            let name = [v, p, b].into_iter().flatten().next().map_or_else(
+                || if key == "vodka" { "Vodka" } else { "Larpcity" }.to_owned(),
+                |r| r.name.split('(').next().unwrap_or_default().trim().to_owned(),
+            );
+            let fps_of = |f: Option<f32>| f.filter(|f| *f > 0.0);
+            let mut seen = Vec::new();
+            if v.is_some() {
+                seen.push("ViceBoard");
+            }
+            if b.is_some() {
+                seen.push("BuildWatch VI");
+            }
+            if p.is_some() {
+                seen.push("PortWatch VI");
+            }
+            if ours.is_some() {
+                seen.push("Leek Launcher");
+            }
+            Combined {
+                name,
+                score: mean(&[b.and_then(|r| r.score), p.and_then(|r| r.score)]),
+                fps: mean(&[
+                    v.and_then(|r| fps_of(r.fps)),
+                    b.and_then(|r| fps_of(r.fps)),
+                    p.and_then(|r| fps_of(r.fps)),
+                    ours,
+                ]),
+                rating: v.and_then(|r| r.rating),
+                crashes: v.and_then(|r| r.crashes),
+                seen,
+            }
+        })
+        .collect();
+    rows.sort_by(|a, b| {
+        let (x, y) = (
+            a.score.unwrap_or(f32::NEG_INFINITY),
+            b.score.unwrap_or(f32::NEG_INFINITY),
+        );
+        y.total_cmp(&x)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    rows
+}
+
+fn combined_row(entry: &Combined, read: &str) -> MenuRow {
+    let value: Vec<String> = [
+        entry.score.map(|s| format!("{s:.1}%")),
+        entry.fps.map(|f| format!("{f:.1} FPS")),
+        entry.rating.map(|r| format!("{r:.1} Of 5")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let mut out = row(
+        Action::Open(String::new()),
+        entry.name.clone(),
+        if value.is_empty() {
+            "Nothing Listed".to_owned()
+        } else {
+            value.join(", ")
+        },
+        false,
+    );
+    out.about = format!(
+        "Score: the average of BuildWatch VI's and PortWatch VI's scores. Each site scores on its own scale, so this is a rough guide.\n\nFPS: the average of every site that reports one, and of Leek Launcher players' runs.\n\nRating: ViceBoard's average review, from 1 to 5. 5 is best.\n\nCrash reviews: {} of ViceBoard's reviews mention a crash.\n\nSeen On: {}.",
+        entry
+            .crashes
+            .map_or("an unknown number".to_owned(), |n| n.to_string()),
+        if entry.seen.is_empty() {
+            "no site".to_owned()
+        } else {
+            entry.seen.join(", ")
+        }
+    );
+    out.footnote = format!(
+        "Combined from ViceBoard, BuildWatch VI, PortWatch VI and Leek Launcher players, read {read}. Each site scores in its own way, so treat this as a rough guide."
+    );
+    out
+}
+
+impl App {
+    /// The first tab: every site's numbers and our players' results, joined by name.
+    fn combined_tab(&self, now: u64) -> Vec<MenuRow> {
+        let Some(community) = &self.community else {
+            return Vec::new();
+        };
+        let read = age(community.fetched, now);
+        combined_rows(community)
+            .iter()
+            .map(|entry| combined_row(entry, &read))
+            .collect()
+    }
+}
 
 fn count(n: u32, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
@@ -534,19 +738,6 @@ impl App {
                 .iter()
                 .map(|group| group_row(group, &ours, community.min_runs)),
         );
-        let mut sources: Vec<&str> = OUTSIDE.iter().map(|s| s.0).collect();
-        for other in &community.outside {
-            if !sources.contains(&other.source.as_str()) {
-                sources.push(&other.source);
-            }
-        }
-        for source in sources {
-            let site = OUTSIDE.iter().find(|s| s.0 == source);
-            let name = site.map_or(source, |s| s.1);
-            for result in community.outside.iter().filter(|o| o.source == source) {
-                rows.push(outside_row(result, name, site.map(|s| s.2), &read));
-            }
-        }
         rows
     }
 }
@@ -578,56 +769,3 @@ fn group_row(group: &Group, source: &str, min_runs: u32) -> MenuRow {
     row
 }
 
-fn outside_row(result: &Outside, site: &str, url: Option<&str>, read: &str) -> MenuRow {
-    let fps = result.fps.filter(|f| *f > 0.0).map(|f| format!("{f:.1} FPS"));
-    let (value, about) = match result.source.as_str() {
-        "viceboard" => {
-            let value = [
-                result.rating.map(|r| format!("{r:.1} Of 5")),
-                fps.clone(),
-                result.runs.map(|n| count(n, "Run", "Runs")),
-            ];
-            let value: Vec<_> = value.into_iter().flatten().collect();
-            (
-                value.join(", "),
-                format!(
-                    "Runs: {} runs counted by ViceBoard.\n\nAverage FPS: {}, ViceBoard's average over those runs.\n\nRating: {} on ViceBoard's scale of 1 to 5, the average of its reviews. 5 is best.\n\nCrash reviews: {} of ViceBoard's reviews mention a crash.\n\nViceBoard's own score is {}.",
-                    result.runs.map_or("an unknown number of".to_owned(), |n| n.to_string()),
-                    fps.as_deref().unwrap_or("not reported"),
-                    result.rating.map_or("no rating".to_owned(), |r| format!("{r:.1}")),
-                    result.crashes.map_or("an unknown number".to_owned(), |n| n.to_string()),
-                    result.score.map_or("not given".to_owned(), |s| format!("{s:.1} out of 100"))
-                ),
-            )
-        }
-        _ => {
-            let value = [result.score.map(|s| format!("{s:.1}%")), fps.clone()];
-            let value: Vec<_> = value.into_iter().flatten().collect();
-            (
-                value.join(", "),
-                format!(
-                    "Score: {} on {site}'s own scale of 0 to 100. It is {site}'s measure of how playable the build is, and it is not the same scale as the other sites'.\n\nAverage FPS: {}, as {site} lists it.{}",
-                    result.score.map_or("not given".to_owned(), |s| format!("{s:.1}%")),
-                    fps.as_deref().unwrap_or("not reported"),
-                    result
-                        .runs
-                        .map_or(String::new(), |n| format!("\n\nTesters: {n}, as {site} counts them."))
-                ),
-            )
-        }
-    };
-    let mut row = row(
-        Action::Open(String::new()),
-        result.name.clone(),
-        if value.is_empty() { "Nothing Listed".to_owned() } else { value },
-        false,
-    );
-    row.about = about;
-    row.footnote = format!(
-        "From {site}{}, copied on {} by the Leek Launcher collector and read {read}. The numbers are {site}'s own; Leek Launcher has no say in them. ViceBoard, BuildWatch and PortWatch each score differently, so compare builds within one site, never across sites, and never against the Leek Launcher players' results.",
-        url.map_or(String::new(), |u| format!(" ({u})")),
-        result.day
-    );
-    row.group = Some(site.to_owned());
-    row
-}

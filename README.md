@@ -37,7 +37,7 @@ Settings come from LARP's own `settings.ini` with its comments as explanations,
 and Launch Options (upscaler, frame generation, DLSS preset, Reflex, frame cap,
 Proton version) are plain words and toggles.
 
-**Which port builds are worth trying?** The Port Watch page lists the GTA VI
+**Which port builds are worth trying?** The Scoreboard page lists the GTA VI
 port builds and news from [PortWatch VI](https://portwatch.online/) and a second
 ranking from [BuildWatch VI](https://buildwatch.online/), each read once an
 hour, so you never need to open the sites. They score builds differently, so
@@ -51,7 +51,7 @@ Anonymous Run Reports, and Show Exactly What Would Be Sent there shows the real 
 Everything it sends is listed under [Run reports](#run-reports).
 
 **Does it show how other players' runs went?** Yes: the Community Results tab
-on the Port Watch page. It lists runs that players of Leek Launcher chose to
+on the Scoreboard page. It lists runs that players of Leek Launcher chose to
 share, per runtime and graphics card family, once at least 5 runs agree.
 Beside them are ViceBoard's, BuildWatch's and PortWatch's own public numbers,
 credited to each and kept apart, since each scores differently.
@@ -72,7 +72,7 @@ credited to each and kept apart, since each scores differently.
 - **Run History**: every run's length, result, frame rates and settings, read
   from that log, with any two side by side and a graph of the frame rates.
   `leek-launcher --import-logs <folder>` adds saved game logs to it.
-- **Port Watch**: PortWatch VI's ranking of GTA VI port builds (progress,
+- **Scoreboard**: PortWatch VI's ranking of GTA VI port builds (progress,
   frame rate, testers, status) and its news log, with a button to open each
   project's page. BuildWatch VI's own ranking (score, frame rate, verified or
   estimated) is a tab of its own. Each is read once an hour and kept for offline.
@@ -81,6 +81,12 @@ credited to each and kept apart, since each scores differently.
   PortWatch's numbers. If the shared results say one runtime clearly does better
   on your graphics card, the Play page shows a quiet line saying which, with the
   numbers it rests on; otherwise it shows nothing.
+- **Launcher Music**: if the release includes a background track, it plays while
+  the launcher is open. It stops while a game runs and resumes when the game
+  closes. The speaker beside the window buttons mutes it; click the speaker to
+  open the volume bar. The starting volume is 12%, and a double-click on the bar
+  (or Delete while the bar has keyboard focus) sets it back. Both settings are
+  saved. The track downloads in the background and is kept for offline use.
 
 **Vodka** (experimental on Linux) can be picked in the sidebar instead: the
 launcher downloads `skuza-oss/vodka` and keeps its saves, settings and Proton
@@ -132,37 +138,6 @@ Keys: 1–7 pages, ↑ ↓ rows, ← → values, Q/E tabs, Enter. A gamepad work
 The launcher keeps `config.toml` in `~/.config/leek-launcher/`, its logs in
 `~/.local/state/leek-launcher/` and downloads in
 `~/.local/share/leek-launcher/`.
-
-## Launcher Music
-
-To publish a build with background music, upload an Ogg Vorbis file to a host
-that serves the file directly over HTTPS. Run `sha256sum` on the Ogg file and
-put the checksum and the audio URL in a text file named `music.json`. This
-file is the manifest. It tells the launcher what to download and verify.
-
-```json
-{
-  "track": {
-    "url": "https://media.example.com/launcher-music.ogg",
-    "sha256": "paste-the-64-character-checksum-here"
-  }
-}
-```
-
-Upload `music.json` too, then put its public HTTPS URL on its own line in
-[`packaging/music-manifest-url.txt`](packaging/music-manifest-url.txt) before
-building. To try a URL before packaging, set `LEEK_LAUNCHER_MUSIC_MANIFEST_URL`
-when running the launcher. This overrides the URL built into the release.
-
-LeekLauncher downloads and checks the track in the background, then caches
-it for offline use. The speaker beside the window buttons mutes playback;
-point at it to open the volume bar. Both settings are saved. The initial volume
-is 12%, which a double-click on the bar (or Delete while it has the keyboard
-focus) restores. The loop stops when the game starts and resumes
-when the game closes.
-Keeping the manifest URL fixed lets you change the audio URL for future
-downloads, or publish `{"track": null}` to stop offering the download.
-Installations that already have the cached track can keep playing it offline.
 
 ## Developing
 

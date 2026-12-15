@@ -405,6 +405,7 @@ pub fn row(
     selected: bool,
     flag: bool,
     can_reset: bool,
+    lock: Option<&str>,
 ) -> (Response, Option<Event>) {
     let label = title_case(label);
     let width = ui.available_width();
@@ -442,10 +443,31 @@ pub fn row(
         ink,
         label_width,
     );
+    let mut next = drawn.right() + 12.0;
+    if let Some(text) = lock {
+        let badge = Rect::from_min_size(pos2(next, middle - 9.0), vec2(44.0, 18.0));
+        let response = ui.interact(badge, ui.id().with((&label, "row-lock")), Sense::hover());
+        let tint = if selected { INK } else { DIM };
+        painter.rect_stroke(
+            badge,
+            4.0,
+            egui::Stroke::new(1.0_f32, tint),
+            egui::StrokeKind::Inside,
+        );
+        painter.text(
+            badge.center(),
+            Align2::CENTER_CENTER,
+            "PRIV",
+            body(12.0),
+            tint,
+        );
+        response.on_hover_text(text);
+        next += 52.0;
+    }
     if flag {
         help(
             ui,
-            pos2(drawn.right() + 12.0, middle),
+            pos2(next, middle),
             ui.id().with((&label, "row-flag")),
             "This row has a warning or key conflict. Read its notes on the right.",
             if selected { INK } else { PINK },

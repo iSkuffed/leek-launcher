@@ -412,6 +412,7 @@ impl App {
                 option.env
             ),
             can_reset: true,
+            lock: None,
             group: launch_option_group(option.env).map(str::to_owned),
         }
     }
@@ -454,6 +455,7 @@ impl App {
             flag: false,
             footnote,
             can_reset: true,
+            lock: None,
             group: Some("Performance".to_owned()),
         };
         let mut gamemode = toggle(
@@ -520,6 +522,7 @@ impl App {
                 flag: false,
                 footnote: format!("{}\nApplies on next launch.", Self::source_note(&fallback)),
                 can_reset: self.set_here(name).is_some(),
+                lock: None,
                 group: Some("Other Launch Options".to_owned()),
             }
         }));
@@ -537,6 +540,7 @@ impl App {
             flag: false,
             footnote: format!("Applies on next launch.\n{}", list.join("\n")),
             can_reset: false,
+            lock: None,
             group: Some("Other Launch Options".to_owned()),
         });
         if let Some(mut cache_row) = self.all_setting_rows().into_iter().find(

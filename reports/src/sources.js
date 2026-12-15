@@ -54,12 +54,17 @@ const label = (v) => {
   return s && s.length < 80 ? s : null;
 };
 
+// Runners kept off the site for publishing numbers that do not hold up. Matched on the name key, so "Whiskey (v2)" is blocked too.
+// Whiskey: https://gta6pcportstatus.com/projects/whiskey/
+const BLOCKED = new Set(["whiskey"]);
+const runnerKey = (name) => name.toLowerCase().replace(/\(.*?\)/g, "").replace(/[^a-z0-9]/g, "");
+
 // Keeps only usable rows (a row with a bad name is dropped; a bad number becomes NULL), one per name.
 export function clean(rows) {
   const out = new Map();
   for (const r of rows) {
     const name = label(r?.name);
-    if (name) out.set(name, {
+    if (name && !BLOCKED.has(runnerKey(name))) out.set(name, {
       name, runs: num(r.runs, 0, 1e9, true), fps: num(r.fps, 0, 1000), rating: num(r.rating, 1, 5),
       score: num(r.score, 0, 100), crashes: num(r.crashes, 0, 1e9, true),
     });

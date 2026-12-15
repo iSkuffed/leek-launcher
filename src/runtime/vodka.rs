@@ -72,6 +72,16 @@ fn environment(
     ]
     .map(|(name, folder)| (name.to_owned(), own.join(folder).display().to_string()))
     .into();
+    // Vodka's run.sh leaves NVIDIA's driver cache shared, size-capped and pruned;
+    // give it its own, as LARP's run.sh does (the player's variables still win)
+    let gl_cache = own.join("cache/gl-shader-cache").display().to_string();
+    for (name, value) in [
+        ("__GL_SHADER_DISK_CACHE", "1"),
+        ("__GL_SHADER_DISK_CACHE_SKIP_CLEANUP", "1"),
+        ("__GL_SHADER_DISK_CACHE_PATH", gl_cache.as_str()),
+    ] {
+        vars.push((name.to_owned(), value.to_owned()));
+    }
     for (name, folder) in [("LARP_DLSS_PATH", "dlss"), ("LARP_FSR_PATH", "fsr")] {
         if !dir.join(folder).is_dir()
             && let Some(theirs) = larp_dirs
@@ -85,8 +95,40 @@ fn environment(
     let mut launch = entry.launch.clone();
     launch.retain(|name, _| !UNUSED.contains(&name.as_str()));
     // the player's own variables come last, so they win
-    vars.extend(env::launch_env(&launch, &entry.custom, &Vars::new(), false, None).env);
+    let mut chosen = env::launch_env(&launch, &entry.custom, &Vars::new(), false, None).env;
+    // The Video page's choices come from Vodka's own settings.ini, which has
+    // some that LARP lacks (XeSS, 20 fps): LARP's list would drop them
+    for name in ["LARP_UPSCALER", "LARP_FRAME_GENERATOR", "LARP_FRAME_RATE"] {
+        if let Some(value) = launch.get(name)
+            && !chosen.iter().any(|(n, _)| n == name)
+        {
+            chosen.push((name.to_owned(), value.clone()));
+        }
+    }
+    // Vodka takes the upscaler mode as a number only; LARP takes the words too
+    for (name, value) in &mut chosen {
+        if name == "LARP_UPSCALER_SCALE"
+            && let Some(number) = scale(value)
+        {
+            *value = number.to_string();
+        }
+    }
+    vars.extend(chosen);
     vars
+}
+
+/// The render size per side that an upscaler mode stands for, as in Vodka's
+/// own `settings.rs`.
+fn scale(mode: &str) -> Option<f64> {
+    Some(match mode {
+        "native" => 1.0,
+        "ultra quality" => 0.77,
+        "quality" => 2.0 / 3.0,
+        "balanced" => 0.58,
+        "performance" => 0.5,
+        "ultra performance" => 1.0 / 3.0,
+        _ => return None,
+    })
 }
 
 fn has_dll(folder: &Path) -> bool {
@@ -106,9 +148,19 @@ fn larp_dirs() -> Vec<PathBuf> {
 
 pub fn plan<'a>(dir: &Path, game_exe: &'a Path, entry: &Entry, data: Option<&Path>) -> Plan<'a> {
     let own = data.map_or_else(data_home, Path::to_owned);
+    let mut args = vec![game_exe];
+    // Vodka takes the console only as an argument; with none it runs as Series X
+    let console = match entry.custom.get("VODKA_CONSOLE").map(String::as_str) {
+        Some("series-s") => Some("series-s"),
+        Some("series-x") => Some("series-x"),
+        _ => None,
+    };
+    if let Some(console) = console {
+        args.extend(["--", "--console", console].map(Path::new));
+    }
     Plan {
         script: dir.join("linux/run.sh"),
-        args: vec![game_exe],
+        args,
         env: environment(dir, entry, &own, &larp_dirs()),
         overlay: Vars::new(),
         gamemode: !entry.no_gamemode && game::on_path("gamemoderun"),
@@ -164,6 +216,10 @@ mod tests {
         assert_eq!(env["LARP_LINUX_CACHE"], "/own/cache");
         assert_eq!(env["WINEPREFIX"], "/own/proton");
         assert_eq!(
+            env["__GL_SHADER_DISK_CACHE_PATH"],
+            "/own/cache/gl-shader-cache"
+        );
+        assert_eq!(
             env["LARP_DLSS_PATH"],
             larp.join("dlss").display().to_string()
         );
@@ -171,5 +227,21 @@ mod tests {
         assert_eq!(env["LARP_REFLEX"], "on");
         assert!(!env.contains_key("LARP_LINUX_GPU"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn choices_reach_vodka_in_the_form_it_reads() {
+        let mut entry = Entry::default();
+        entry.launch.insert("LARP_UPSCALER".into(), "xess".into());
+        entry.launch.insert("LARP_FRAME_RATE".into(), "20".into());
+        entry
+            .launch
+            .insert("LARP_UPSCALER_SCALE".into(), "performance".into());
+        let env: Vars = environment(Path::new("/none"), &entry, Path::new("/own"), &[])
+            .into_iter()
+            .collect();
+        assert_eq!(env["LARP_UPSCALER"], "xess");
+        assert_eq!(env["LARP_FRAME_RATE"], "20");
+        assert_eq!(env["LARP_UPSCALER_SCALE"], "0.5");
     }
 }

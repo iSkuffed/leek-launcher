@@ -83,3 +83,8 @@ test("zero rows never overwrite or delete anything", async () => {
   await refreshOutside(none, NOW, site(vice([]), "<html>redesigned</html>", ["buildwatch"]));
   assert.equal(none.batches.length, 0);
 });
+
+test("blocked runners never reach the table, under any casing or suffix", () => {
+  const rows = clean([{ name: "Whiskey", runs: 131, fps: 60 }, { name: "whiskey (v2)", runs: 4 }, { name: "Whiskeys", runs: 3 }, { name: "VODKA", runs: 5 }]);
+  assert.deepEqual(rows.map((r) => r.name), ["Whiskeys", "VODKA"]);
+});
