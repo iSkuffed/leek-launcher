@@ -364,6 +364,16 @@ mod tests {
         assert_eq!(own_appimage(None, None, p("/usr/bin/l")), None);
     }
 
+    /// A package's build (`LEEK_LAUNCHER_PACKAGED=deb`, rpm, flatpak) never
+    /// replaces its own file, whatever the environment says; run with the
+    /// variable set to see it: `LEEK_LAUNCHER_PACKAGED=package cargo test`.
+    #[test]
+    fn a_packaged_build_leaves_updating_to_its_package_manager() {
+        if PACKAGED.is_some() {
+            assert_eq!(target(), None);
+        }
+    }
+
     #[cfg(not(windows))]
     #[test]
     fn only_an_appimage_in_a_writable_folder_is_replaced() {

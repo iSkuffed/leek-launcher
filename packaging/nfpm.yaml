@@ -1,0 +1,84 @@
+# Read by deb-rpm-inside.sh (nfpm), which runs in a folder holding these files;
+# nfpm expands ${VERSION} here but not in the paths.
+name: leek-launcher
+arch: amd64
+version: ${VERSION}
+maintainer: iSkuffed <https://github.com/iSkuffed/leek-launcher>
+description: |
+  Unofficial GTA VI PC launcher
+  Sets up and starts LARP and Vodka, the community GTA VI PC runtimes, with
+  menus instead of settings files. It needs your own copy of the game, and
+  Proton and umu-launcher to run it. Not affiliated with Rockstar or any
+  runtime project.
+homepage: https://github.com/iSkuffed/leek-launcher
+license: GPL-3.0-or-later
+section: games
+
+# The binary links libasound and libudev; eframe opens the rest (Wayland, X11,
+# xkbcommon, EGL, GL) when the window opens. Proton and umu-launcher are the
+# user's own and are only suggested.
+depends:
+  - libc6 (>= 2.35)
+  - libgcc-s1
+  # t64 first: on Ubuntu 24.04 apt would pick liboss4-salsa-asound2, which also
+  # provides libasound2, if that came first
+  - libasound2t64 | libasound2
+  - libudev1
+  - libwayland-client0
+  - libwayland-egl1
+  - libxkbcommon0
+  - libxkbcommon-x11-0
+  - libx11-6
+  - libx11-xcb1
+  - libxcb1
+  - libxcursor1
+  - libxi6
+  - libxrender1
+  - libegl1
+  - libgl1
+
+overrides:
+  deb:
+    # not in the Debian or Ubuntu archives, so it can only be suggested
+    suggests:
+      - umu-launcher
+  rpm:
+    # sonames, which every RPM distribution provides whatever it calls the package
+    depends:
+      - libc.so.6(GLIBC_2.35)(64bit)
+      - libgcc_s.so.1()(64bit)
+      - libasound.so.2()(64bit)
+      - libudev.so.1()(64bit)
+      - libwayland-client.so.0()(64bit)
+      - libwayland-egl.so.1()(64bit)
+      - libxkbcommon.so.0()(64bit)
+      - libxkbcommon-x11.so.0()(64bit)
+      - libX11.so.6()(64bit)
+      - libX11-xcb.so.1()(64bit)
+      - libxcb.so.1()(64bit)
+      - libXcursor.so.1()(64bit)
+      - libXi.so.6()(64bit)
+      - libXrender.so.1()(64bit)
+      - libEGL.so.1()(64bit)
+      - libGL.so.1()(64bit)
+    # from a repository the user added; left out when there is none
+    recommends:
+      - umu-launcher
+
+contents:
+  - src: leek-launcher
+    dst: /usr/bin/leek-launcher
+    file_info: { mode: 0755 }
+  - src: io.github.iSkuffed.LeekLauncher.desktop
+    dst: /usr/share/applications/io.github.iSkuffed.LeekLauncher.desktop
+  - src: io.github.iSkuffed.LeekLauncher.png
+    dst: /usr/share/icons/hicolor/512x512/apps/io.github.iSkuffed.LeekLauncher.png
+  - src: io.github.iSkuffed.LeekLauncher.metainfo.xml
+    dst: /usr/share/metainfo/io.github.iSkuffed.LeekLauncher.metainfo.xml
+  - src: LICENSE
+    dst: /usr/share/doc/leek-launcher/copyright
+    packager: deb
+  - src: LICENSE
+    dst: /usr/share/licenses/leek-launcher/LICENSE
+    type: license
+    packager: rpm
