@@ -189,20 +189,36 @@ reports that it is up to date. To replace itself it must run as an AppImage and
 the release must hold:
 
 - `leek-launcher-<version>-x86_64.AppImage`
-- `SHA256SUMS` listing it
+- `SHA256SUMS` listing it, and the `.deb` and `.rpm` below, so that one
+  signature covers every Linux download
 - `SHA256SUMS.minisig`, signed with the key matching `PUBLIC_KEY` in
   `src/update.rs`
 
 ## Packaging
 
     ./packaging/build-appimage.sh   # needs podman
+    ./packaging/build-deb-rpm.sh    # needs podman
     ./packaging/build-flatpak.sh    # needs flatpak and flatpak-builder
 
-Both put their file in `dist/`. Build folders go in `target/packaging/`, or in
+Each puts its files in `dist/`. Build folders go in `target/packaging/`, or in
 `$LEEK_PACKAGE_DIR` when that is set.
 
 - The **AppImage** is built on Ubuntu 22.04, so it runs where glibc is 2.35 or
   newer. It updates itself when its folder can be written to.
+- The **.deb** and **.rpm** are built in the same Ubuntu 22.04 container (with
+  [nfpm](https://nfpm.goreleaser.com/)), so they run on Ubuntu 22.04, Debian 12,
+  Fedora and anything newer. The binary is a second build of the AppImage's:
+  `LEEK_LAUNCHER_PACKAGED` turns off the launcher's own updater, so the package
+  manager does the updating. They need ALSA, and recommend `umu-launcher`
+  (Proton is the user's). Install them from a terminal:
+
+      sudo apt install ./leek-launcher-<version>-x86_64.deb
+      sudo dnf install ./leek-launcher-<version>-x86_64.rpm
+
+  GNOME Software and KDE Discover ask for a password to install a local,
+  unsigned `.rpm` and can look as if nothing happened, so use the command.
+  The packages are not signed by a package key; `SHA256SUMS` and its minisign
+  signature are how a download is checked.
 - The **Flatpak** runs the game's scripts on the host (`flatpak-spawn --host`,
   see `src/host.rs`), so Proton and `umu-launcher` are the host's. It shares
   `~/.config/leek-launcher/` with the other builds, can see the whole file
