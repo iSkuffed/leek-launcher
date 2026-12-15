@@ -209,6 +209,8 @@ pub struct App {
     scroll_to_selected: bool,
     settings: settings::Settings,
     collapsed_settings: HashSet<(usize, String)>,
+    settings_search: String,
+    settings_search_match: usize,
     controls: controls::Controls,
     play: play::Play,
     music: music::Music,
@@ -316,6 +318,8 @@ impl App {
             scroll_to_selected: false,
             settings: settings::Settings::default(),
             collapsed_settings: HashSet::new(),
+            settings_search: String::new(),
+            settings_search_match: 0,
             controls: controls::Controls::default(),
             play: play::Play::default(),
             music: music::Music::new(),
@@ -751,6 +755,11 @@ impl App {
             let navs = self.pad.poll(focused, self.game_running(), now);
             return self.capture_pad(&navs);
         }
+        if self.page == Page::Settings
+            && ctx.memory(|memory| memory.has_focus(egui::Id::new("settings-search")))
+        {
+            return;
+        }
         let music_focused = self.music.has_focus(ctx);
         let (mut navs, used_keyboard) = Self::keys(ctx, music_focused);
         if used_keyboard {
@@ -1062,46 +1071,142 @@ impl App {
             });
         }
         if self.page == Page::Settings {
-            let groups: HashSet<String> = self
-                .all_rows()
-                .into_iter()
-                .filter_map(|row| row.group)
-                .collect();
-            if !groups.is_empty() {
-                ui.add_space(12.0);
-                let expand = groups
-                    .iter()
-                    .any(|group| self.collapsed_settings.contains(&(self.tab, group.clone())));
-                let label = if expand { "EXPAND ALL" } else { "COLLAPSE ALL" };
-                let response = ui
-                    .add(
-                        egui::Label::new(
-                            RichText::new(label)
-                                .font(style::head(18.0))
-                                .color(style::TEXT),
-                        )
-                        .sense(Sense::click()),
-                    )
-                    .on_hover_text(if expand {
-                        "Show all sections on this tab"
+            ui.add_space(12.0);
+            let matches = self.settings_search_matches();
+            let mut search_changed = false;
+            let mut advance = false;
+            ui.horizontal(|ui| {
+                let search = ui.add(
+                    egui::TextEdit::singleline(&mut self.settings_search)
+                        .id(egui::Id::new("settings-search"))
+                        .font(style::body(16.0))
+                        .desired_width(200.0)
+                        .hint_text("Search Settings"),
+                );
+                search_changed = search.changed();
+                advance = search.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
+                if !self.settings_search.trim().is_empty() {
+                    let count = matches.len();
+                    let status = if count == 0 {
+                        "No Matches".to_owned()
                     } else {
-                        "Hide all sections on this tab"
-                    })
-                    .on_hover_cursor(egui::CursorIcon::PointingHand);
-                if response.clicked() {
-                    for group in groups {
-                        if expand {
-                            self.collapsed_settings.remove(&(self.tab, group));
-                        } else {
-                            self.collapsed_settings.insert((self.tab, group));
-                        }
+                        format!(
+                            "{} / {}",
+                            self.settings_search_match.min(count - 1) + 1,
+                            count
+                        )
+                    };
+                    ui.label(
+                        RichText::new(status)
+                            .font(style::body(14.0))
+                            .color(style::DIM),
+                    );
+                    if count > 1
+                        && ui
+                            .button(RichText::new("NEXT").font(style::head(18.0)))
+                            .on_hover_text("Find the next matching setting")
+                            .clicked()
+                    {
+                        advance = true;
                     }
-                    self.selected = 0;
-                    self.armed = None;
                 }
+                ui.add_space(20.0);
+                let groups: HashSet<String> = self
+                    .all_rows()
+                    .into_iter()
+                    .filter_map(|row| row.group)
+                    .collect();
+                if !groups.is_empty() {
+                    let expand = groups
+                        .iter()
+                        .any(|group| self.collapsed_settings.contains(&(self.tab, group.clone())));
+                    let label = if expand { "EXPAND ALL" } else { "COLLAPSE ALL" };
+                    let response = ui
+                        .add(
+                            egui::Label::new(
+                                RichText::new(label)
+                                    .font(style::head(18.0))
+                                    .color(style::TEXT),
+                            )
+                            .sense(Sense::click()),
+                        )
+                        .on_hover_text(if expand {
+                            "Show all sections on this tab"
+                        } else {
+                            "Hide all sections on this tab"
+                        })
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    if response.clicked() {
+                        for group in groups {
+                            if expand {
+                                self.collapsed_settings.remove(&(self.tab, group));
+                            } else {
+                                self.collapsed_settings.insert((self.tab, group));
+                            }
+                        }
+                        self.selected = 0;
+                        self.armed = None;
+                    }
+                }
+            });
+            if search_changed {
+                self.settings_search_match = 0;
+                self.jump_to_setting();
+            } else if advance && !matches.is_empty() {
+                self.settings_search_match = (self.settings_search_match + 1) % matches.len();
+                self.jump_to_setting();
             }
         }
         ui.add_space(12.0);
+    }
+
+    /// Search the settings currently available on both tabs, including folded sections.
+    fn settings_search_matches(&mut self) -> Vec<(usize, usize)> {
+        let query = self.settings_search.trim().to_lowercase();
+        if query.is_empty() {
+            return Vec::new();
+        }
+        let original_tab = self.tab;
+        let mut matches = Vec::new();
+        for tab in 0..self.settings.tabs().len() {
+            self.tab = tab;
+            matches.extend(
+                self.all_rows()
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, row)| {
+                        row.label
+                            .to_lowercase()
+                            .contains(&query)
+                            .then_some((tab, index))
+                    }),
+            );
+        }
+        self.tab = original_tab;
+        matches
+    }
+
+    fn jump_to_setting(&mut self) {
+        let matches = self.settings_search_matches();
+        let Some(&(tab, index)) = matches.get(self.settings_search_match) else {
+            return;
+        };
+        self.tab = tab;
+        let rows = self.all_rows();
+        if let Some(group) = &rows[index].group {
+            self.collapsed_settings.remove(&(tab, group.clone()));
+        }
+        self.selected = rows[..index]
+            .iter()
+            .filter(|row| {
+                row.group
+                    .as_ref()
+                    .is_none_or(|group| !self.collapsed_settings.contains(&(tab, group.clone())))
+            })
+            .count();
+        self.side = None;
+        self.armed = None;
+        self.scroll_to_selected = true;
     }
 
     /// The rows on the left, the selected one's explanation on the right.
