@@ -34,6 +34,7 @@ use launcher::{
 };
 use pad::{Mode, Nav, Pad};
 use std::{
+    collections::HashSet,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -207,6 +208,7 @@ pub struct App {
     selected: usize,
     scroll_to_selected: bool,
     settings: settings::Settings,
+    collapsed_settings: HashSet<(usize, String)>,
     controls: controls::Controls,
     play: play::Play,
     music: music::Music,
@@ -313,6 +315,7 @@ impl App {
             selected: 0,
             scroll_to_selected: false,
             settings: settings::Settings::default(),
+            collapsed_settings: HashSet::new(),
             controls: controls::Controls::default(),
             play: play::Play::default(),
             music: music::Music::new(),
@@ -466,7 +469,7 @@ impl App {
         }
     }
 
-    fn rows(&self) -> Vec<MenuRow> {
+    fn all_rows(&self) -> Vec<MenuRow> {
         let mut rows = match self.page {
             Page::Play => Vec::new(),
             Page::Settings => self.setting_rows(),
@@ -482,6 +485,18 @@ impl App {
             rows.iter_mut().for_each(options::reword_for_vodka);
         }
         rows
+    }
+
+    fn rows(&self) -> Vec<MenuRow> {
+        self.all_rows()
+            .into_iter()
+            .filter(|row| {
+                self.page != Page::Settings
+                    || row.group.as_ref().is_none_or(|group| {
+                        !self.collapsed_settings.contains(&(self.tab, group.clone()))
+                    })
+            })
+            .collect()
     }
 
     fn apply(&mut self, action: &Action, event: Event) {
@@ -1046,6 +1061,46 @@ impl App {
                 });
             });
         }
+        if self.page == Page::Settings {
+            let groups: HashSet<String> = self
+                .all_rows()
+                .into_iter()
+                .filter_map(|row| row.group)
+                .collect();
+            if !groups.is_empty() {
+                ui.add_space(12.0);
+                let expand = groups
+                    .iter()
+                    .any(|group| self.collapsed_settings.contains(&(self.tab, group.clone())));
+                let label = if expand { "EXPAND ALL" } else { "COLLAPSE ALL" };
+                let response = ui
+                    .add(
+                        egui::Label::new(
+                            RichText::new(label)
+                                .font(style::head(18.0))
+                                .color(style::TEXT),
+                        )
+                        .sense(Sense::click()),
+                    )
+                    .on_hover_text(if expand {
+                        "Show all sections on this tab"
+                    } else {
+                        "Hide all sections on this tab"
+                    })
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                if response.clicked() {
+                    for group in groups {
+                        if expand {
+                            self.collapsed_settings.remove(&(self.tab, group));
+                        } else {
+                            self.collapsed_settings.insert((self.tab, group));
+                        }
+                    }
+                    self.selected = 0;
+                    self.armed = None;
+                }
+            }
+        }
         ui.add_space(12.0);
     }
 
@@ -1055,6 +1110,7 @@ impl App {
             self.history_graph(ui);
             return;
         }
+        let all_rows = self.all_rows();
         let mut rows = self.rows();
         self.selected = self.selected.min(rows.len().saturating_sub(1));
         if self.armed == Some(self.selected)
@@ -1069,7 +1125,7 @@ impl App {
                 None => press.to_owned(),
             });
         }
-        if rows.is_empty() {
+        if all_rows.is_empty() {
             let why = match self.page {
                 Page::PortWatch => self.watch_empty(),
                 Page::History => {
@@ -1091,6 +1147,7 @@ impl App {
         };
         let list = (full.x * share).floor();
         let mut happened = None;
+        let mut toggle_group = None;
         ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(vec2(list, full.y), Layout::top_down(Align::Min), |ui| {
                 egui::ScrollArea::vertical()
@@ -1098,20 +1155,63 @@ impl App {
                     .auto_shrink(false)
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 3.0;
-                        for (n, row) in rows.iter().enumerate() {
+                        let mut visible_n = 0;
+                        for (index, row) in all_rows.iter().enumerate() {
                             if row.group.as_ref().is_some_and(|group| {
-                                n == 0 || rows[n - 1].group.as_ref() != Some(group)
+                                index == 0 || all_rows[index - 1].group.as_ref() != Some(group)
                             }) {
                                 ui.add_space(13.0);
-                                ui.label(
-                                    RichText::new(style::title_case(
-                                        row.group.as_deref().unwrap_or_default(),
-                                    ))
-                                    .font(style::head(18.0))
-                                    .color(style::TEXT),
+                                let group = row.group.as_deref().unwrap_or_default();
+                                let collapsed = self.page == Page::Settings
+                                    && self
+                                        .collapsed_settings
+                                        .contains(&(self.tab, group.to_owned()));
+                                let text = if self.page == Page::Settings {
+                                    format!(
+                                        "{}  {}",
+                                        if collapsed { "▶" } else { "▼" },
+                                        style::title_case(group)
+                                    )
+                                } else {
+                                    style::title_case(group)
+                                };
+                                let heading = ui.add(
+                                    egui::Label::new(
+                                        RichText::new(style::title_case(&text))
+                                            .font(style::head(18.0))
+                                            .color(style::TEXT),
+                                    )
+                                    .sense(
+                                        if self.page == Page::Settings {
+                                            Sense::click()
+                                        } else {
+                                            Sense::hover()
+                                        },
+                                    ),
                                 );
+                                if self.page == Page::Settings
+                                    && heading
+                                        .on_hover_text(if collapsed {
+                                            "Expand section"
+                                        } else {
+                                            "Collapse section"
+                                        })
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                        .clicked()
+                                {
+                                    toggle_group = Some((group.to_owned(), collapsed));
+                                }
                                 ui.add_space(3.0);
                             }
+                            if self.page == Page::Settings
+                                && row.group.as_ref().is_some_and(|group| {
+                                    self.collapsed_settings.contains(&(self.tab, group.clone()))
+                                })
+                            {
+                                continue;
+                            }
+                            let n = visible_n;
+                            visible_n += 1;
                             let selected = n == self.selected;
                             let (response, event) = style::row(
                                 ui,
@@ -1136,13 +1236,28 @@ impl App {
                     });
             });
             ui.add_space(20.0);
-            ui.vertical(|ui| match self.page {
-                Page::Controls => self.controls_detail(ui, &rows[self.selected]),
-                Page::History => self.history_detail(ui),
-                _ => detail(ui, &rows[self.selected]),
+            ui.vertical(|ui| {
+                if !rows.is_empty() {
+                    match self.page {
+                        Page::Controls => self.controls_detail(ui, &rows[self.selected]),
+                        Page::History => self.history_detail(ui),
+                        _ => detail(ui, &rows[self.selected]),
+                    }
+                }
             });
         });
         self.scroll_to_selected = false;
+        if let Some((group, collapsed)) = toggle_group {
+            let key = (self.tab, group);
+            if collapsed {
+                self.collapsed_settings.remove(&key);
+            } else {
+                self.collapsed_settings.insert(key);
+            }
+            self.selected = 0;
+            self.armed = None;
+            ui.ctx().request_repaint();
+        }
         if let Some((n, event)) = happened {
             self.apply(&rows[n].action, event);
         }
