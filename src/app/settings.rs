@@ -6,6 +6,7 @@ use launcher::runtime::larp::{
     env,
     ini::{self, Doc, Item, Kind},
 };
+use launcher::runtime::Runtime;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -360,6 +361,9 @@ fn video_group_order(group: Option<&str>) -> usize {
 }
 
 fn video_row_order(action: &Action) -> usize {
+    if matches!(action, Action::VodkaResolution) {
+        return 0;
+    }
     let key = match action {
         Action::Setting(key) => key.as_str(),
         Action::Launch(index) => env::LAUNCH_OPTIONS.get(*index).map_or("", |o| o.env),
@@ -801,6 +805,9 @@ impl App {
             })
             .collect();
         rows.extend(self.video_option_rows());
+        if self.tab != 0 && self.config.runtime == Runtime::Vodka && !self.settings.doc.items.iter().any(|item| item.key == "resolution") {
+            rows.push(self.vodka_resolution_row());
+        }
         rows.sort_by_key(|row| {
             (
                 video_group_order(row.group.as_deref()),
@@ -808,6 +815,53 @@ impl App {
             )
         });
         rows
+    }
+
+    fn vodka_resolution_row(&self) -> MenuRow {
+        let mut overrides = self.config.entry().launch.clone();
+        overrides.extend(self.config.entry().custom.clone());
+        let value = env::effective("LARP_RESOLUTION", &overrides, &self.linux_env, &self.data_home, Runtime::Vodka)
+            .map(|(value, _)| setting_value_label("resolution", &value))
+            .unwrap_or_else(|| "Runtime".to_owned());
+        MenuRow {
+            action: Action::VodkaResolution,
+            label: "Resolution".to_owned(),
+            control: Control::Pick(value),
+            about: "Output resolution for the game. The upscaler mode controls the smaller internal render size separately.".to_owned(),
+            warning: None,
+            flag: false,
+            footnote: "Applies on next launch. Reset removes the launcher's choice so Vodka can choose.".to_owned(),
+            can_reset: true,
+            lock: None,
+            group: Some("Display".to_owned()),
+        }
+    }
+
+    pub(super) fn change_vodka_resolution(&mut self, event: Event) {
+        const VALUES: &[&str] = &["3440x1440", "2560x1440", "1920x1080", "1280x720"];
+        if matches!(event, Event::Reset) {
+            let entry = self.config.entry_mut();
+            entry.launch.remove("LARP_RESOLUTION");
+            entry.custom.remove("LARP_RESOLUTION");
+            self.save_config();
+            self.message = "Resolution choice removed.".to_owned();
+            return;
+        }
+        let mut overrides = self.config.entry().launch.clone();
+        overrides.extend(self.config.entry().custom.clone());
+        let current = env::effective("LARP_RESOLUTION", &overrides, &self.linux_env, &self.data_home, Runtime::Vodka)
+            .and_then(|(value, _)| VALUES.iter().position(|item| item.eq_ignore_ascii_case(&value)));
+        let next = match event {
+            Event::Step(by) => current.map_or(0, |index| (index as i32 + by).rem_euclid(VALUES.len() as i32) as usize),
+            Event::Set(index) => index.min(VALUES.len() - 1),
+            Event::Activate => current.map_or(0, |index| (index + 1) % VALUES.len()),
+            Event::Reset => unreachable!(),
+        };
+        let entry = self.config.entry_mut();
+        entry.launch.remove("LARP_RESOLUTION");
+        entry.custom.insert("LARP_RESOLUTION".to_owned(), VALUES[next].to_owned());
+        self.save_config();
+        self.message = format!("Set Resolution to {}.", setting_value_label("resolution", VALUES[next]));
     }
 
     pub(super) fn change_setting(&mut self, key: &str, event: Event) {

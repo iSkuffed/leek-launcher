@@ -91,6 +91,7 @@ enum Action {
     Custom,
     /// The editor for one variable's text value.
     Var(String),
+    VodkaResolution,
     GameMode,
     CrashLog,
     Install(install::Row),
@@ -506,6 +507,7 @@ impl App {
     fn apply(&mut self, action: &Action, event: Event) {
         match action {
             Action::Setting(key) => self.change_setting(key, event),
+            Action::VodkaResolution => self.change_vodka_resolution(event),
             Action::Launch(option) => self.change_option(*option, event),
             Action::Custom if matches!(event, Event::Activate) => {
                 self.custom = Some(options::Editor::default())
