@@ -312,6 +312,10 @@ fn video_group(item: &Item) -> Option<&'static str> {
         "upscaler"
         | "upscaler_mode"
         | "upscaler_sharpening"
+        | "upscaler_sharpener"
+        | "ray_reconstruction"
+        | "neural_rendering"
+        | "neural_rendering_scale"
         | "dlss_preset"
         | "scaling_mode"
         | "taa" => Some("Upscaling"),
@@ -368,9 +372,13 @@ fn video_row_order(action: &Action) -> usize {
         "upscaler" | "LARP_UPSCALER" => 0,
         "upscaler_mode" | "LARP_UPSCALER_SCALE" => 1,
         "upscaler_sharpening" => 2,
-        "dlss_preset" | "LARP_DLSS_PRESET" => 3,
-        "scaling_mode" => 4,
-        "taa" => 5,
+        "upscaler_sharpener" => 3,
+        "dlss_preset" | "LARP_DLSS_PRESET" => 4,
+        "ray_reconstruction" => 5,
+        "neural_rendering" => 6,
+        "neural_rendering_scale" => 7,
+        "scaling_mode" => 8,
+        "taa" => 9,
         "frame_generation" | "LARP_FRAME_GENERATION" => 0,
         "frame_generator" | "LARP_FRAME_GENERATOR" => 1,
         "reflex" | "LARP_REFLEX" => 0,
@@ -473,10 +481,20 @@ mod tests {
     use super::{
         Settings, dead_game_setting, documented_default, env_value_from_setting, group,
         hidden_setting, parse_game_values, setting_value_from_env, setting_value_label,
-        slider_axis, step_slider, unknown_default_step,
+        slider_axis, step_slider, unknown_default_step, video_group, video_row_order,
     };
 
     const FIXTURE: &[u8] = include_bytes!("../../tests/fixtures/settings.ini");
+
+    #[test]
+    fn dlss_options_are_grouped_and_neural_resolution_follows_its_parent() {
+        let doc = launcher::runtime::larp::ini::parse(b"[picture]\nupscaler_sharpener = default\nray_reconstruction = default\nneural_rendering = default\nneural_rendering_scale = default\ngamma = default\n").unwrap();
+        for item in &doc.items[..4] {
+            assert_eq!(video_group(item), Some("Upscaling"), "{}", item.key);
+        }
+        assert_eq!(video_group(&doc.items[4]), Some("Picture"));
+        assert!(video_row_order(&super::Action::Setting("neural_rendering".into())) < video_row_order(&super::Action::Setting("neural_rendering_scale".into())));
+    }
 
     #[test]
     fn video_contains_the_advanced_and_graphics_cache_sections() {
