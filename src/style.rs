@@ -9,7 +9,7 @@ use eframe::egui::{
     TextureHandle, TextureOptions, Ui, WidgetInfo, WidgetType, pos2, text::LayoutJob,
     text::TextWrapping, vec2,
 };
-use launcher::runtime::larp::controls::key_label;
+use launcher::{config::PlayLogo, runtime::larp::controls::key_label};
 
 pub const PLUM: Color32 = Color32::from_rgb(34, 16, 42);
 pub const INK: Color32 = Color32::from_rgb(36, 17, 44);
@@ -279,12 +279,17 @@ pub fn help(ui: &Ui, center: Pos2, id: egui::Id, text: &str, tint: Color32) {
     response.on_hover_text(text);
 }
 
-/// The author's parody game logo.
-pub const GAME_LOGO: &[u8] = include_bytes!("../assets/game-logo.png");
+/// The picture file of the logo above the Play button.
+pub fn game_logo_file(choice: PlayLogo) -> &'static [u8] {
+    match choice {
+        PlayLogo::GrandTheftAutoVi => include_bytes!("../assets/gta6-logo.png"),
+        PlayLogo::ClaudeTheftAuto => include_bytes!("../assets/game-logo.png"),
+    }
+}
 
 /// It, above the Play button.
-pub fn game_logo(ctx: &egui::Context) -> TextureHandle {
-    logo_picture(ctx, "game-logo", GAME_LOGO)
+pub fn game_logo(ctx: &egui::Context, choice: PlayLogo) -> TextureHandle {
+    logo_picture(ctx, &format!("game-logo-{choice:?}"), game_logo_file(choice))
 }
 
 /// Fills `rect` with the picture, cropping the top and left so that the palms

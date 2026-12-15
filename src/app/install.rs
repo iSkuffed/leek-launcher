@@ -1,7 +1,9 @@
 //! Install: find or download LARP, point at the game, add VISE.
 
 use super::{Action, App, Done, Job, MenuRow, PickFor, short};
-use crate::style::{Control, Event};
+use super::neon::Neon;
+use crate::style::{self, Control, Event};
+use launcher::config::PlayLogo;
 use anyhow::Context as _;
 use launcher::{
     net::Asset,
@@ -32,6 +34,7 @@ pub(super) enum Row {
     Script(usize),
     UpdateCheck,
     UpdateOnStart,
+    PlayLogo,
 }
 
 /// The releases lists, once asked for or read from the last run's cache.
@@ -465,6 +468,17 @@ impl App {
                 "Each start, GitHub is asked whether a newer launcher is out; if one is, a small notice offers it.",
             ));
         }
+        let logo = self.config.play_logo;
+        let default = PlayLogo::DEFAULT;
+        let mut logo_row = row(
+            Row::PlayLogo,
+            "Play Page Logo",
+            Control::Pick(logo.name().to_owned()),
+            "The logo above the Play button: Grand Theft Auto VI, or Claude Theft Auto, the launcher's own parody. Only the picture changes.",
+        );
+        logo_row.footnote = format!("Default: {}.", default.name());
+        logo_row.can_reset = logo != default;
+        rows.push(logo_row);
         rows
     }
 
@@ -545,6 +559,15 @@ impl App {
                 let entry = self.config.entry_mut();
                 entry.prerelease = !entry.prerelease;
                 self.save_config();
+            }
+            (Row::PlayLogo, event) => {
+                self.config.play_logo = match event {
+                    Event::Reset => PlayLogo::DEFAULT,
+                    _ => self.config.play_logo.other(),
+                };
+                self.save_config();
+                self.game_logo = style::game_logo(&self.ctx, self.config.play_logo);
+                self.neon = Neon::new(&self.ctx, style::game_logo_file(self.config.play_logo));
             }
             (Row::UpdateOnStart, _) => {
                 self.config.update_check_off = !self.config.update_check_off;

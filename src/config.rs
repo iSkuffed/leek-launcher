@@ -18,8 +18,38 @@ pub struct Config {
     /// On when the release provides a music source, unless muted with the speaker in the title bar.
     pub launcher_music: Option<bool>,
     pub launcher_music_volume: Option<u8>,
+    /// The picture above the Play button.
+    pub play_logo: PlayLogo,
     /// Last, as TOML writes tables after plain keys.
     pub runtimes: BTreeMap<Runtime, Entry>,
+}
+
+/// Which logo the Play page shows.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PlayLogo {
+    #[default]
+    GrandTheftAutoVi,
+    ClaudeTheftAuto,
+}
+
+impl PlayLogo {
+    pub const DEFAULT: Self = Self::GrandTheftAutoVi;
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::GrandTheftAutoVi => "Grand Theft Auto VI",
+            Self::ClaudeTheftAuto => "Claude Theft Auto",
+        }
+    }
+
+    /// The other one.
+    pub fn other(self) -> Self {
+        match self {
+            Self::GrandTheftAutoVi => Self::ClaudeTheftAuto,
+            Self::ClaudeTheftAuto => Self::GrandTheftAutoVi,
+        }
+    }
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -176,6 +206,19 @@ mod tests {
         assert_eq!(larp.dir.as_deref(), Some(Path::new("/larp")));
         assert_eq!(larp.launch["LARP_REFLEX"], "on");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_play_logo_is_the_official_one_unless_chosen_and_old_configs_load() {
+        let old: Config = toml::from_str("update_check_off = true\n").unwrap();
+        assert_eq!(old.play_logo, PlayLogo::GrandTheftAutoVi);
+        let mut config = Config::default();
+        config.play_logo = PlayLogo::ClaudeTheftAuto;
+        let text = toml::to_string_pretty(&config).unwrap();
+        assert!(text.contains("play_logo = \"claude-theft-auto\""), "{text}");
+        let read: Config = toml::from_str(&text).unwrap();
+        assert_eq!(read.play_logo, PlayLogo::ClaudeTheftAuto);
+        assert_eq!(read.play_logo.other().other(), read.play_logo);
     }
 
     fn fake_larp(dir: &Path) {

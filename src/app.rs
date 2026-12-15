@@ -257,6 +257,7 @@ impl App {
         };
         let (sender, receiver) = mpsc::channel();
         let install = install::Install::cached(&paths.state, config.runtime);
+        let play_logo = config.play_logo;
         let mut app = Self {
             ctx: cc.egui_ctx.clone(),
             paths,
@@ -289,8 +290,8 @@ impl App {
             haze: haze::Haze::new(cc),
             logo: style::logo(&cc.egui_ctx),
             sk_logo: style::sk_logo(&cc.egui_ctx),
-            game_logo: style::game_logo(&cc.egui_ctx),
-            neon: neon::Neon::new(&cc.egui_ctx, style::GAME_LOGO),
+            game_logo: style::game_logo(&cc.egui_ctx, play_logo),
+            neon: neon::Neon::new(&cc.egui_ctx, style::game_logo_file(play_logo)),
             chrome: chrome::Chrome::default(),
             pad: Pad::new(&cc.egui_ctx, options.prompts),
             job: None,
