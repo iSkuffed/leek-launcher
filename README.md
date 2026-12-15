@@ -46,8 +46,8 @@ the two lists are shown apart and never mixed.
 **Does it send anything about me?** Only if you say Yes, once, and never
 without that. After your first run of a minute or more the launcher asks
 whether to share anonymous run reports; No is final and you are not asked
-again. You can change your answer any time under Install, Share Anonymous Run
-Reports, and Show Exactly What Would Be Sent there shows the real report.
+again. You can change your answer any time under Install, Launcher Settings, Share
+Anonymous Run Reports, and Show Exactly What Would Be Sent there shows the real report.
 Everything it sends is listed under [Run reports](#run-reports).
 
 **Does it show how other players' runs went?** Yes: the Community Results tab
@@ -92,8 +92,8 @@ is not written to. It has no VISE or Controls page yet.
 Off until you answer. The launcher asks once, after your first run of a minute
 or more, and the answer is kept in `config.toml` (`share_reports`). Yes sends
 the report you were shown, and one small report when each later run ends. No
-sends nothing, ever, and is not asked again. Install > Share Anonymous Run
-Reports changes it, and Install >
+sends nothing, ever, and is not asked again. Install > Launcher Settings > Share
+Anonymous Run Reports changes it, and Install > Launcher Settings >
 Show Exactly What Would Be Sent shows the real report of your latest run (or a
 sample read from your PC if there is none yet), made by the same code that sends
 it.

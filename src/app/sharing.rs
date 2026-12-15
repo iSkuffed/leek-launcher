@@ -229,7 +229,7 @@ impl App {
                         }
                         say(ui, SAYS);
                         if ask {
-                            say(ui, "A report is sent once. If it does not arrive it is dropped, not kept for later. Runs shorter than a minute send nothing. Results are shown publicly only when at least 5 runs agree for the same runtime and graphics card family.\n\nYou are asked this once. If you answer No you will not be asked again. You can change your answer later in Install, under Share Anonymous Run Reports.");
+                            say(ui, "A report is sent once. If it does not arrive it is dropped, not kept for later. Runs shorter than a minute send nothing. Results are shown publicly only when at least 5 runs agree for the same runtime and graphics card family.\n\nYou are asked this once. If you answer No you will not be asked again. You can change your answer later in Install, under Launcher Settings, Share Anonymous Run Reports.");
                         }
                         let lead = if sample {
                             "No run of a minute or more is recorded yet, so this is a sample. The system, graphics card and processor are read from this PC; the frame rates and minutes are made-up examples. Line breaks are added for reading."

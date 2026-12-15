@@ -885,7 +885,7 @@ fn for_vodka(text: &str) -> String {
 pub(super) fn reword_for_vodka(row: &mut MenuRow) {
     let value = match &mut row.control {
         Control::Slider { text, .. } | Control::Pick(text) | Control::Info(text) => Some(text),
-        Control::Button { value, .. } => Some(value),
+        Control::Button { value, .. } | Control::Greyed { value, .. } => Some(value),
         Control::Keys { .. } => None,
     };
     for text in [Some(&mut row.label), Some(&mut row.about), Some(&mut row.footnote), value, row.warning.as_mut()]

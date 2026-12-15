@@ -1,6 +1,6 @@
 //! Install: find or download LARP, point at the game, add VISE.
 
-use super::{Action, App, Done, Job, MenuRow, PickFor, short};
+use super::{Action, App, Done, Job, MenuRow, PickFor, confirm::Sure, short};
 use super::neon::Neon;
 use crate::style::{self, Control, Event};
 use launcher::config::PlayLogo;
@@ -38,6 +38,11 @@ pub(super) enum Row {
     ShareReports,
     ShowReport,
 }
+
+/// What a greyed Download row says, as its tooltip and in the detail pane.
+const ALREADY_CURRENT: &str = "Already On The Most Recent Version. Double-click to check again, for example if the install is damaged.";
+/// The same for First-Time Setup.
+const ALREADY_SET_UP: &str = "Already Set Up. Double-click to run it again.";
 
 /// The releases lists, once asked for or read from the last run's cache.
 #[derive(Default)]
@@ -84,7 +89,7 @@ impl Install {
         };
     }
 
-    fn larp(&self, prerelease: bool) -> Option<&Asset> {
+    pub(super) fn larp(&self, prerelease: bool) -> Option<&Asset> {
         match self {
             Install::Known { larp, .. } => pick(larp, prerelease),
             _ => None,
@@ -150,7 +155,7 @@ impl App {
         });
     }
 
-    fn install_root(&self) -> PathBuf {
+    pub(super) fn install_root(&self) -> PathBuf {
         let runtime = self.config.runtime.name().to_lowercase();
         let chosen = self.config.entry().install_dir.clone();
         chosen.unwrap_or_else(|| self.paths.share.join(runtime))
@@ -217,7 +222,9 @@ impl App {
         done
     }
 
-    fn download_larp(&mut self) {
+    /// Downloads the release picked by the channel. `replace`: the folder it
+    /// goes to is replaced even if it already holds that release.
+    fn download_larp(&mut self, replace: bool) {
         if self.job.is_some() || self.game_running() {
             return;
         }
@@ -231,21 +238,54 @@ impl App {
         let done = self.start_job("Downloading", asset.size);
         self.background(move || {
             let mut progress = |n| done.store(n, Ordering::Relaxed);
-            let result = runtime
-                .install(&asset, &root, &mut progress)
-                .and_then(|dir| {
-                    // the old folder stays in use when the saves did not come over
-                    if let Some(from) = &from
-                        && runtime == Runtime::Larp
-                    {
-                        larp::carry_over(from, &dir, &log).with_context(|| {
-                            format!("saves not copied, old folder kept. New: {}", short(&dir))
-                        })?;
-                    }
-                    Ok(dir)
+            let dest = root.join(&asset.tag);
+            let aside = root.join(format!(".{}.replaced", asset.tag));
+            let result = swap_in(&dest, &aside, replace, |aside| {
+                let dir = runtime.install(&asset, &root, &mut progress)?;
+                // where the folder in use is now
+                let old = from.as_deref().map(|from| match from.strip_prefix(&dest) {
+                    Ok(inside) if replace => aside.join(inside),
+                    _ => from.to_owned(),
                 });
+                // the old folder stays in use when the saves did not come over
+                if let Some(old) = &old
+                    && runtime == Runtime::Larp
+                {
+                    larp::carry_over(old, &dir, &log).with_context(|| {
+                        if replace {
+                            "saves not copied, old folder put back".to_owned()
+                        } else {
+                            format!("saves not copied, old folder kept. New: {}", short(&dir))
+                        }
+                    })?;
+                }
+                Ok(dir)
+            });
             Done::Installed(result.map_err(|e| format!("{}: {e:#}", runtime.name())))
         });
+    }
+
+    /// The Download row, done again over the same release, after Yes.
+    pub(super) fn reinstall(&mut self) {
+        // ask GitHub again too; the release shown is the one put back
+        if let Install::Known { check, .. } = &mut self.install {
+            *check = true;
+        }
+        self.fetch_releases(true);
+        self.download_larp(true);
+    }
+
+    /// Whether the runtime in use is already the release the Download row fetches.
+    fn download_current(&self) -> bool {
+        let entry = self.config.entry();
+        let usable = entry.dir.as_deref().is_some_and(|d| self.config.runtime.is_dir(d));
+        let release = self.install.larp(entry.prerelease).map(|a| a.tag.as_str());
+        up_to_date(entry.dir.as_deref(), usable, &self.install_root(), release)
+    }
+
+    fn setup_ready(&self) -> bool {
+        let vodka = self.config.runtime == Runtime::Vodka;
+        setup_done(vodka, self.config.entry().dir.as_deref(), &self.data_home)
     }
 
     pub(super) fn install_rows(&self) -> Vec<MenuRow> {
@@ -343,8 +383,14 @@ impl App {
             },
         );
 
+        let current = self.download_current();
         let download = match (&self.job, release) {
             (Some(job), _) => Control::Info(format!("{} {}", job.what, job.percent())),
+            (None, Some(_)) if current => Control::Greyed {
+                value: "Up To Date".to_owned(),
+                action: "DOWNLOAD".to_owned(),
+                why: ALREADY_CURRENT.to_owned(),
+            },
             (None, Some(asset)) => button(format!("{} MB", asset.size / 1_000_000), "DOWNLOAD"),
             (None, None) => button(self.install.state(), "RETRY"),
         };
@@ -361,35 +407,32 @@ impl App {
         if let Install::Failed(error) = &self.install {
             download.flag = true;
             download.warning = Some(error.clone());
+        } else if current && self.job.is_none() {
+            download.warning = Some(ALREADY_CURRENT.to_owned());
         }
 
-        let ready = if vodka {
-            self.config
-                .entry()
-                .dir
-                .as_deref()
-                .is_some_and(vodka::has_compiler)
-        } else {
-            self.data_home.join("pfx/pfx/system.reg").exists()
-        };
+        let ready = self.setup_ready();
         let mut setup = row(
             Row::Setup,
             "First-time setup",
-            button(
-                if ready {
-                    "Done Once".to_owned()
-                } else {
-                    "Needed".to_owned()
-                },
-                "RUN",
-            ),
+            if ready {
+                Control::Greyed {
+                    value: "Already Set Up".to_owned(),
+                    action: "RUN".to_owned(),
+                    why: ALREADY_SET_UP.to_owned(),
+                }
+            } else {
+                button("Needed".to_owned(), "RUN")
+            },
             if vodka {
                 "Runs Vodka's linux/setup.sh, which downloads Microsoft's shader compiler into the Vodka folder. Needed once per download. You also need Proton and umu-launcher installed."
             } else {
                 "Runs LARP's linux/setup.sh: it makes the Proton prefix, installs Microsoft's d3dcompiler and links the DLSS files. Needed once on a new PC; safe to run again. You need Proton and umu-launcher installed."
             },
         );
-        if !ready {
+        if ready {
+            setup.warning = Some(ALREADY_SET_UP.to_owned());
+        } else {
             setup.flag = true;
             setup.warning = Some(
                 if vodka {
@@ -454,22 +497,8 @@ impl App {
                 row
             }));
         }
-        if update::PACKAGED.is_none() {
-            let mut check = row(
-                Row::UpdateCheck,
-                "Launcher updates",
-                button(format!("v{}", env!("CARGO_PKG_VERSION")), "CHECK NOW"),
-                "Asks GitHub for a newer launcher. An update is installed only when you press Install, and only if its signature checks out.",
-            );
-            check.footnote = self.updates.status.clone();
-            rows.push(check);
-            rows.push(row(
-                Row::UpdateOnStart,
-                "Check On Start",
-                Control::Pick(if self.config.update_check_off { "No" } else { "Yes" }.to_owned()),
-                "Each start, GitHub is asked whether a newer launcher is out; if one is, a small notice offers it.",
-            ));
-        }
+        // the launcher's own settings come last: not about the runtime
+        let mut own = self.sharing_rows(&row);
         let logo = self.config.play_logo;
         let default = PlayLogo::DEFAULT;
         let mut logo_row = row(
@@ -480,8 +509,27 @@ impl App {
         );
         logo_row.footnote = format!("Default: {}.", default.name());
         logo_row.can_reset = logo != default;
-        rows.push(logo_row);
-        rows.extend(self.sharing_rows(&row));
+        own.push(logo_row);
+        if update::PACKAGED.is_none() {
+            let mut check = row(
+                Row::UpdateCheck,
+                "Launcher updates",
+                button(format!("v{}", env!("CARGO_PKG_VERSION")), "CHECK NOW"),
+                "Asks GitHub for a newer launcher. An update is installed only when you press Install, and only if its signature checks out.",
+            );
+            check.footnote = self.updates.status.clone();
+            own.push(check);
+            own.push(row(
+                Row::UpdateOnStart,
+                "Check On Start",
+                Control::Pick(if self.config.update_check_off { "No" } else { "Yes" }.to_owned()),
+                "Each start, GitHub is asked whether a newer launcher is out; if one is, a small notice offers it.",
+            ));
+        }
+        rows.extend(own.into_iter().map(|mut row| {
+            row.group = Some("Launcher Settings".to_owned());
+            row
+        }));
         rows
     }
 
@@ -601,9 +649,14 @@ impl App {
             (Row::RuntimeDir, Event::Activate) => self.pick(PickFor::RuntimeDir),
             (Row::GameExe, Event::Activate) => self.pick(PickFor::GameExe),
             (Row::InstallDir, Event::Activate) => self.pick(PickFor::InstallDir),
+            // greyed: Activate here is a double-click or a second Enter
+            (Row::Download, Event::Activate) if self.download_current() => {
+                self.ask(Sure::Reinstall)
+            }
+            (Row::Setup, Event::Activate) if self.setup_ready() => self.ask(Sure::SetupAgain),
             (Row::Download, Event::Activate) => {
                 self.fetch_releases(true);
-                self.download_larp();
+                self.download_larp(false);
             }
             (Row::Setup, Event::Activate) => self.run_setup(),
             (Row::UpdateCheck, Event::Activate) => self.check_for_updates(),
@@ -642,6 +695,61 @@ impl App {
     }
 }
 
+/// Runs `install`, which puts a runtime in `dest`. With `replace`, what is in
+/// `dest` is first moved to `aside`, deleted once `install` has worked, and put
+/// back if it did not: a failed download never costs the folder in use.
+fn swap_in(
+    dest: &Path,
+    aside: &Path,
+    replace: bool,
+    install: impl FnOnce(&Path) -> anyhow::Result<PathBuf>,
+) -> anyhow::Result<PathBuf> {
+    if !replace || !dest.exists() {
+        return install(aside);
+    }
+    if aside.exists() {
+        anyhow::bail!("{} is in the way; move it away first", aside.display());
+    }
+    std::fs::rename(dest, aside).context("moving the old folder aside")?;
+    match install(aside) {
+        Ok(dir) => {
+            // a leftover only makes the next reinstall ask to move it away
+            let _ = std::fs::remove_dir_all(aside);
+            Ok(dir)
+        }
+        Err(error) => {
+            let _ = std::fs::remove_dir_all(dest);
+            std::fs::rename(aside, dest)
+                .with_context(|| format!("{error:#}; the old folder is at {}", aside.display()))?;
+            Err(error)
+        }
+    }
+}
+
+/// Whether the runtime in use is the release the Download row would fetch:
+/// the folder this launcher unpacked for it, `root/<tag>`, or the one just
+/// inside it. Anything not known for sure is "no", so the row stays usable.
+fn up_to_date(in_use: Option<&Path>, usable: bool, root: &Path, release: Option<&str>) -> bool {
+    let (Some(dir), Some(tag)) = (in_use, release) else {
+        return false;
+    };
+    let same = |a: &Path, b: &Path| {
+        a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
+    };
+    let at = root.join(tag);
+    usable && (same(dir, &at) || dir.parent().is_some_and(|parent| same(parent, &at)))
+}
+
+/// Whether first-time setup has been done: Vodka's shader compiler is in its
+/// folder, LARP's Proton prefix has been made.
+fn setup_done(vodka: bool, dir: Option<&Path>, data_home: &Path) -> bool {
+    if vodka {
+        dir.is_some_and(vodka::has_compiler)
+    } else {
+        data_home.join("pfx/pfx/system.reg").exists()
+    }
+}
+
 #[cfg(test)]
 mod release_cache {
     use super::*;
@@ -663,5 +771,136 @@ mod release_cache {
         assert!(matches!(install, Install::Known { check: true, .. }));
         install.fetched(Err("offline".to_owned()));
         assert_eq!(install.newest().unwrap().tag, "v1");
+    }
+}
+
+#[cfg(test)]
+mod greyed {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn up_to_date_only_when_the_folder_in_use_is_the_release_shown() {
+        let root = Path::new("/share/larp");
+        let at = root.join("v1");
+        let latest = Some("v1");
+        assert!(up_to_date(Some(&at), true, root, latest));
+        // the package unpacks to a folder just inside
+        assert!(up_to_date(Some(&at.join("larp-linux")), true, root, latest));
+        // an older release, another place, or a folder that was changed by hand
+        assert!(!up_to_date(Some(&root.join("v0")), true, root, latest));
+        assert!(!up_to_date(Some(Path::new("/home/me/larp")), true, root, latest));
+        assert!(!up_to_date(Some(&at.join("a").join("b")), true, root, latest));
+        // a name that only starts like the release
+        assert!(!up_to_date(Some(&root.join("v10")), true, root, latest));
+    }
+
+    #[test]
+    fn stays_usable_when_nothing_is_known() {
+        let root = Path::new("/share/larp");
+        let at = root.join("v1");
+        // release list not loaded, or GitHub did not answer
+        assert!(!up_to_date(Some(&at), true, root, None));
+        // no folder chosen yet, or the folder no longer holds the runtime
+        assert!(!up_to_date(None, false, root, Some("v1")));
+        assert!(!up_to_date(Some(&at), false, root, Some("v1")));
+    }
+
+    #[test]
+    fn a_link_to_the_release_folder_counts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("larp");
+        fs::create_dir_all(root.join("v1")).unwrap();
+        let link = tmp.path().join("link");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(root.join("v1"), &link).unwrap();
+        #[cfg(unix)]
+        assert!(up_to_date(Some(&link), true, &root, Some("v1")));
+    }
+
+    #[test]
+    fn setup_is_done_by_what_it_leaves_behind() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, data) = (tmp.path().join("vodka"), tmp.path().join("data"));
+        fs::create_dir_all(&dir).unwrap();
+        // nothing yet, and no folder at all
+        assert!(!setup_done(true, Some(&dir), &data));
+        assert!(!setup_done(true, None, &data));
+        assert!(!setup_done(false, Some(&dir), &data));
+        fs::write(dir.join("d3dcompiler_47.dll"), b"x").unwrap();
+        assert!(setup_done(true, Some(&dir), &data));
+        // the prefix is LARP's, and is not the Vodka folder
+        assert!(!setup_done(false, Some(&dir), &data));
+        fs::create_dir_all(data.join("pfx/pfx")).unwrap();
+        fs::write(data.join("pfx/pfx/system.reg"), b"x").unwrap();
+        assert!(setup_done(false, None, &data));
+    }
+
+    /// A folder with one file in it, standing for an install.
+    fn folder(at: &Path, file: &str) {
+        fs::create_dir_all(at).unwrap();
+        fs::write(at.join(file), b"x").unwrap();
+    }
+
+    #[test]
+    fn a_replaced_install_is_new_and_the_old_one_is_gone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (dest, aside) = (tmp.path().join("v1"), tmp.path().join(".v1.replaced"));
+        folder(&dest, "old");
+        let dir = swap_in(&dest, &aside, true, |_| {
+            // the old folder is out of the way while the new one is made
+            assert!(!dest.exists() && aside.join("old").exists());
+            folder(&dest, "new");
+            Ok(dest.clone())
+        })
+        .unwrap();
+        assert_eq!(dir, dest);
+        assert!(dest.join("new").exists() && !dest.join("old").exists());
+        assert!(!aside.exists());
+    }
+
+    #[test]
+    fn a_failed_replacement_puts_the_old_folder_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (dest, aside) = (tmp.path().join("v1"), tmp.path().join(".v1.replaced"));
+        folder(&dest, "old");
+        // failed halfway: the new folder is there, but the saves did not come over
+        let result = swap_in(&dest, &aside, true, |_| {
+            folder(&dest, "new");
+            anyhow::bail!("offline")
+        });
+        assert!(result.unwrap_err().to_string().contains("offline"));
+        assert!(dest.join("old").exists() && !dest.join("new").exists());
+        assert!(!aside.exists());
+    }
+
+    #[test]
+    fn a_replacement_never_overwrites_a_leftover() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (dest, aside) = (tmp.path().join("v1"), tmp.path().join(".v1.replaced"));
+        folder(&dest, "old");
+        folder(&aside, "left");
+        assert!(swap_in(&dest, &aside, true, |_| panic!("must not run")).is_err());
+        assert!(dest.join("old").exists() && aside.join("left").exists());
+    }
+
+    #[test]
+    fn without_replace_the_folder_is_left_to_the_install() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (dest, aside) = (tmp.path().join("v1"), tmp.path().join(".v1.replaced"));
+        folder(&dest, "old");
+        swap_in(&dest, &aside, false, |_| {
+            assert!(dest.join("old").exists());
+            Ok(dest.clone())
+        })
+        .unwrap();
+        // and with nothing there, replacing is just installing
+        let fresh = tmp.path().join("v2");
+        swap_in(&fresh, &tmp.path().join(".v2.replaced"), true, |_| {
+            folder(&fresh, "new");
+            Ok(fresh.clone())
+        })
+        .unwrap();
+        assert!(fresh.join("new").exists());
     }
 }

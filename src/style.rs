@@ -346,6 +346,14 @@ pub enum Control {
         action: String,
     },
     Info(String),
+    /// A button that has nothing to do right now, drawn dimmed. One click only
+    /// selects it; a double-click gives `Event::Activate`, to do it anyway.
+    /// `why` is its tooltip.
+    Greyed {
+        value: String,
+        action: String,
+        why: String,
+    },
     /// An action's keys and mouse buttons, as glyphs. The whole row rebinds.
     Keys {
         keys: Vec<u8>,
@@ -402,8 +410,17 @@ pub fn row(
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::click_and_drag());
     let response = response.on_hover_cursor(CursorIcon::PointingHand);
+    let greyed = matches!(control, Control::Greyed { .. });
+    let response = match control {
+        Control::Greyed { why, .. } => response.on_hover_text(why),
+        _ => response,
+    };
     let painter = ui.painter();
-    let (ink, soft) = if selected { (INK, INK) } else { (TEXT, DIM) };
+    let (mut ink, mut soft) = if selected { (INK, INK) } else { (TEXT, DIM) };
+    if greyed {
+        // egui's own disabled look: the same colours, half as strong
+        (ink, soft) = (ink.gamma_multiply(0.5), soft.gamma_multiply(0.5));
+    }
     if selected {
         highlight(painter, rect);
     } else {
@@ -535,21 +552,27 @@ pub fn row(
             }
             text
         }
-        Control::Button { value, action } => {
+        Control::Button { value, action } | Control::Greyed { value, action, .. } => {
             let galley = painter.layout_no_wrap(
                 action.clone(),
                 head(20.0),
-                if selected { TEXT } else { INK },
+                match (selected, greyed) {
+                    (true, false) => TEXT,
+                    (false, false) => INK,
+                    (true, true) => TEXT.gamma_multiply(0.6),
+                    (false, true) => DIM,
+                },
             );
             let pill = Align2::RIGHT_CENTER
                 .anchor_size(pos2(area.right(), middle), galley.size() + vec2(24.0, 6.0));
             painter.rect_filled(
                 pill,
                 CornerRadius::same(3),
-                if selected {
-                    INK
-                } else {
-                    Color32::from_white_alpha(225)
+                match (selected, greyed) {
+                    (true, false) => INK,
+                    (false, false) => Color32::from_white_alpha(225),
+                    (true, true) => INK.gamma_multiply(0.5),
+                    (false, true) => Color32::from_white_alpha(70),
                 },
             );
             painter.galley(pill.center() - galley.size() / 2.0, galley, INK);
@@ -563,7 +586,12 @@ pub fn row(
                 soft,
                 room,
             );
-            if response.clicked() {
+            if greyed {
+                // one click only selects; a double-click is the deliberate way
+                if response.double_clicked() {
+                    event = Some(Event::Activate);
+                }
+            } else if response.clicked() {
                 event = Some(Event::Activate);
             }
             action
