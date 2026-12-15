@@ -1,0 +1,13 @@
+# Leek Launcher
+
+> A free, open-source (GPL-3.0) unofficial GTA VI PC launcher for Linux and Windows. It gives the community GTA VI PC runtimes LARP (LarpCity) and Vodka game-style menus, so nobody has to edit .txt or .ini files. It needs the player's own copy of the game and ships none. Not affiliated with Rockstar, Take-Two or any runtime project.
+
+- Linux: AppImage or Flatpak (stable). Needs Proton and umu-launcher.
+- Windows: installer (beta, needs testers).
+- Features: Game Settings built from LARP's settings.ini, Launch Options (upscaler, DLSS preset, frame generation, Reflex, frame cap, Proton version), Install and update of LARP/Vodka, Run History with an FPS graph, Port Watch (GTA VI port builds and news from portwatch.online).
+
+## Links
+- [Website](https://iskuffed.github.io/leek-launcher/)
+- [Source and README](https://github.com/iSkuffed/leek-launcher)
+- [Downloads](https://github.com/iSkuffed/leek-launcher/releases)
+- [Windows beta](https://github.com/iSkuffed/leek-launcher/releases/tag/v0.9.0-windows-beta)
