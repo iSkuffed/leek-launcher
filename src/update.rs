@@ -16,8 +16,8 @@ use std::{
 
 /// Where the launcher's releases are.
 const REPO: &str = "iSkuffed/leek-launcher";
-/// The public half of the key that signs `SHA256SUMS`: Skratch's for now.
-const PUBLIC_KEY: &str = "RWQGrygv3mQRcG7ujO4X5W47C2QW99SjnfY/z1+Fs5JI1v5WZJtC/Fi5";
+/// The public half of the key that signs `SHA256SUMS`.
+const PUBLIC_KEY: &str = "RWSpcZGwYdqKztk+a3RJcj0/No6dHOP74q1/j6NVGwxr8cAcjMihHFEf";
 const SUMS: &str = "SHA256SUMS";
 
 /// Set at build time by a package to the name of whatever updates the launcher
@@ -292,12 +292,12 @@ mod tests {
         assert!(!replaceable(Path::new("/proc/version")));
     }
 
-    /// Skratch's fixture, signed with the release key.
-    const SIGNED: &str = "abc123  Skratch-9.9.9-x86_64.AppImage\n";
+    /// A fixture signed with the release key.
+    const SIGNED: &str = "abc123  leek-launcher-9.9.9-x86_64.AppImage\n";
     const SIGNATURE: &str = "untrusted comment: signature from minisign secret key
-RUQGrygv3mQRcCpHx3G5VSvSQREJLFIfG4JJPU88lemffYKOhIx6xxS1C7lP58somkFz5YQ3iifOcEsub31iJYrWYBwkFZSQWw0=
+RUSpcZGwYdqKzlk2/e2uLXxAI98fYNQ4nyg8IP09kFTd5vut5C9eir9tJMVSgIHI5dtkbHSSmg4ZwfiFZHU6E+MiW7pTxlcnpgE=
 trusted comment: fixture
-Wtwk4kWIFvCu71sil4/MoTNK8YESmNrsWlEEaIXRylqLnMNWUzFZ5a4oFs5I/XCU/PWsgxm0O78OoR+fDpKsBA==
+UQ57HpBjmw6N4P1454f9kfMdNaGCufZfe0wE9mVKXKwpm8EtyzsMPEwRpXYGHOII3Udi+ngm4aFVFGeTnYqtBg==
 ";
 
     #[test]
@@ -307,7 +307,7 @@ Wtwk4kWIFvCu71sil4/MoTNK8YESmNrsWlEEaIXRylqLnMNWUzFZ5a4oFs5I/XCU/PWsgxm0O78OoR+f
         assert!(verify(&tampered, SIGNATURE).is_err());
         assert!(verify(SIGNED, "not a signature").is_err());
         assert_eq!(
-            expected_hash(SIGNED, "Skratch-9.9.9-x86_64.AppImage").as_deref(),
+            expected_hash(SIGNED, "leek-launcher-9.9.9-x86_64.AppImage").as_deref(),
             Some("abc123")
         );
     }

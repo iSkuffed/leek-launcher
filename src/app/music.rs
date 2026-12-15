@@ -14,13 +14,14 @@ use std::{
     time::Duration,
 };
 
-const VOLUME: f32 = 0.12;
+const DEFAULT_VOLUME: u8 = 12;
 const MANIFEST_URL: &str = include_str!("../../packaging/music-manifest-url.txt");
 
 pub(super) struct Music {
     manifest: Option<String>,
     track: Track,
     playback: Option<Playback>,
+    control_ids: Option<[egui::Id; 3]>,
 }
 
 enum Track {
@@ -47,7 +48,14 @@ impl Music {
             manifest,
             track: Track::Idle,
             playback: None,
+            control_ids: None,
         }
+    }
+
+    pub(super) fn has_focus(&self, ctx: &egui::Context) -> bool {
+        self.control_ids.is_some_and(|ids| {
+            ctx.memory(|memory| memory.focused().is_some_and(|id| ids.contains(&id)))
+        })
     }
 
     pub(super) fn stop(&mut self) {
@@ -83,12 +91,21 @@ impl App {
                     });
                 }
             }
-            Track::Ready(path) if self.music.playback.is_none() => match Playback::start(path) {
-                Ok(playback) => self.music.playback = Some(playback),
-                Err(error) => self.music.track = Track::Failed(format!("{error:#}")),
-            },
+            Track::Ready(path) if self.music.playback.is_none() => {
+                match Playback::start(path, self.music_volume()) {
+                    Ok(playback) => self.music.playback = Some(playback),
+                    Err(error) => self.music.track = Track::Failed(format!("{error:#}")),
+                }
+            }
             _ => {}
         }
+    }
+
+    fn music_volume(&self) -> u8 {
+        self.config
+            .launcher_music_volume
+            .unwrap_or(DEFAULT_VOLUME)
+            .min(100)
     }
 
     pub(super) fn music_control(&mut self, ui: &mut egui::Ui) {
@@ -96,53 +113,98 @@ impl App {
             return;
         }
         let on = self.config.launcher_music.unwrap_or(true);
-        let label = if on {
-            "Launcher Music: On"
-        } else {
-            "Launcher Music: Off"
-        };
+        let mute_label = if on { "Mute" } else { "Unmute" };
         let help = if on {
             match &self.music.track {
                 Track::Loading => "Downloading launcher music in the background.",
                 Track::Unavailable => "The music source currently has no track.",
                 Track::Failed(error) => error,
-                _ => "Plays quietly until the game starts. The initial setting is On.",
+                _ => "Silence launcher music and keep the current volume.",
             }
         } else {
-            "Turn on quiet background music in the launcher. The initial setting is On."
+            "Play launcher music at the saved volume."
         };
-        // Turning On also restores the initial setting, and retries a failed download.
-        if ui.button(label).on_hover_text(help).clicked() {
+        let previous_volume = self.music_volume();
+        let mut volume = previous_volume;
+        let (mute_clicked, reset) = ui
+            .allocate_ui_with_layout(
+                egui::vec2(294.0, 24.0),
+                egui::Layout::left_to_right(egui::Align::Center)
+                    .with_main_align(egui::Align::Center),
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    ui.spacing_mut().slider_width = 78.0;
+                    let label = ui.label("Music");
+                    let slider = ui
+                        .add(
+                            egui::Slider::new(&mut volume, 0..=100)
+                                .step_by(1.0)
+                                .show_value(false),
+                        )
+                        .labelled_by(label.id)
+                        .on_hover_text("Music Volume");
+                    if slider.drag_started() {
+                        slider.request_focus();
+                    }
+                    ui.add_sized([34.0, 18.0], egui::Label::new(format!("{volume}%")));
+                    let mute = ui
+                        .add_sized([54.0, 18.0], egui::Button::new(mute_label))
+                        .on_hover_text(help);
+                    let reset = ui.add_enabled(
+                        volume != DEFAULT_VOLUME,
+                        egui::Button::new(format!("Reset To {DEFAULT_VOLUME}%")),
+                    );
+                    self.music.control_ids = Some([slider.id, mute.id, reset.id]);
+                    (mute.clicked(), reset.clicked())
+                },
+            )
+            .inner;
+        if mute_clicked {
             self.config.launcher_music = on.then_some(false);
             if on {
                 self.music.stop();
             } else if matches!(self.music.track, Track::Unavailable | Track::Failed(_)) {
                 self.music.track = Track::Idle;
             }
+        }
+        if reset {
+            volume = DEFAULT_VOLUME;
+        }
+        if volume != previous_volume {
+            self.config.launcher_music_volume = (volume != DEFAULT_VOLUME).then_some(volume);
+            if let Some(playback) = &self.music.playback {
+                playback.set_volume(volume);
+            }
+        }
+        if mute_clicked || volume != previous_volume {
             self.save_config();
         }
     }
 }
 
 struct Playback {
-    _player: Player,
+    player: Player,
     _device: MixerDeviceSink,
 }
 
 impl Playback {
-    fn start(path: &Path) -> Result<Self> {
+    fn start(path: &Path, volume: u8) -> Result<Self> {
         let source = Decoder::new_looped(BufReader::new(File::open(path)?))
             .context("Could not read launcher music as Ogg Vorbis")?;
         let mut device = DeviceSinkBuilder::open_default_sink()
             .context("Could not open the default audio output for launcher music")?;
         device.log_on_drop(false);
-        let player = Player::connect_new(device.mixer());
-        player.set_volume(VOLUME);
-        player.append(source);
-        Ok(Self {
-            _player: player,
+        let playback = Self {
+            player: Player::connect_new(device.mixer()),
             _device: device,
-        })
+        };
+        playback.set_volume(volume);
+        playback.player.append(source);
+        Ok(playback)
+    }
+
+    fn set_volume(&self, volume: u8) {
+        self.player.set_volume(f32::from(volume) / 100.0);
     }
 }
 

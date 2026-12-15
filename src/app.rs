@@ -433,7 +433,7 @@ impl App {
     }
 
     /// The keyboard as actions; true when a key or the mouse was used at all.
-    fn keys(ctx: &egui::Context) -> (Vec<Nav>, bool) {
+    fn keys(ctx: &egui::Context, music_focused: bool) -> (Vec<Nav>, bool) {
         let used = ctx.input(|i| {
             i.events.iter().any(|e| {
                 matches!(
@@ -472,6 +472,9 @@ impl App {
             (&[Key::Delete, Key::Backspace], Nav::Reset),
             (&[Key::Enter], Nav::Select),
         ] {
+            if music_focused && matches!(nav, Nav::Left | Nav::Right | Nav::Select) {
+                continue;
+            }
             // every key is consumed, so no `any`
             let mut on = false;
             for key in keys {
@@ -616,7 +619,8 @@ impl App {
             let navs = self.pad.poll(focused, self.game_running(), now);
             return self.capture_pad(&navs);
         }
-        let (mut navs, used_keyboard) = Self::keys(ctx);
+        let music_focused = self.page == Page::Play && self.music.has_focus(ctx);
+        let (mut navs, used_keyboard) = Self::keys(ctx, music_focused);
         if used_keyboard {
             self.pad.used_keyboard();
         }

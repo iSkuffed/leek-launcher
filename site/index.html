@@ -3,17 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Leek Launcher: An Unofficial GTA VI PC Launcher For Linux</title>
-<meta name="description" content="An unofficial GTA VI PC launcher for Linux with game-style menus, so nobody has to edit .txt or .ini files to play. Downloads are coming.">
+<title>Leek Launcher: An Unofficial GTA VI PC Launcher For Linux And Windows</title>
+<meta name="description" content="An unofficial GTA VI PC launcher for Linux and Windows with game-style menus, so nobody has to edit .txt or .ini files to play.">
 <meta name="theme-color" content="#22102a">
 <meta property="og:title" content="Leek Launcher">
-<meta property="og:description" content="An unofficial GTA VI PC launcher for Linux with game-style menus.">
+<meta property="og:description" content="An unofficial GTA VI PC launcher for Linux and Windows with game-style menus.">
 <meta property="og:image" content="https://iskuffed.github.io/leek-launcher/img/og.jpg">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="img/icon.png">
 <link rel="stylesheet" href="site.css">
 </head>
 <body>
+
+<canvas id="haze" aria-hidden="true" hidden></canvas>
 
 <header class="hero">
   <nav aria-label="Sections">
@@ -25,27 +27,29 @@
   <div class="wrap pitch">
     <img class="logo" src="img/logo.webp" width="612" height="278" alt="Leek Launcher">
     <h1>Change Your Game Settings From A Game Menu</h1>
-    <p class="lede">Leek Launcher is an unofficial GTA VI PC launcher for Linux. It sets up the runtime, changes its settings and starts the game, so nobody has to edit a .txt or .ini file to play.</p>
+    <p class="lede">Leek Launcher is an unofficial GTA VI PC launcher for Linux and Windows. It sets up the runtime, changes its settings and starts the game, so nobody has to edit a .txt or .ini file to play.</p>
     <div class="actions">
-      <a class="button" href="#screens">Look Around</a>
-      <span class="button soon">Downloads Are Coming</span>
+      <a class="button" href="#downloads">Download</a>
+      <a class="button quiet" href="#screens">Look Around</a>
     </div>
-    <p class="fine">Not affiliated with Rockstar Games or any runtime project. No game files included.</p>
+    <p class="fine">Not affiliated with Rockstar Games, CyberLeek or any runtime project. No game files included.</p>
   </div>
 </header>
 
 <main>
 <section id="screens" class="wrap" aria-labelledby="screens-title">
   <h2 id="screens-title">Look Around</h2>
-  <p class="intro">Pick a page with these tabs<span class="wide">, or click the menu inside the picture</span>.<span class="narrow"> Tap the picture to see the whole window.</span></p>
+  <p class="intro">Pick a page with these tabs<span class="wide">, or click the menu inside the picture</span>.<span class="narrow"> Tap a picture to open it at full size.</span></p>
 
   <div class="app">
-    <input type="radio" name="page" id="p-settings" checked>
+    <input type="radio" name="page" id="p-play" checked>
+    <input type="radio" name="page" id="p-settings">
     <input type="radio" name="page" id="p-options">
     <input type="radio" name="page" id="p-controls">
     <input type="radio" name="page" id="p-install">
 
     <div class="tabs">
+      <label for="p-play">Play</label>
       <label for="p-settings">Game Settings</label>
       <label for="p-options">Launch Options</label>
       <label for="p-controls">Controls</label>
@@ -53,11 +57,18 @@
     </div>
 
     <div class="window">
+      <figure class="play">
+        <video autoplay muted loop playsinline preload="metadata" width="1280" height="814" poster="shots/play.webp" aria-label="The Play page: the Play button under a glowing neon sign, the settings for this run, and news from the runtime, over a slowly moving haze">
+          <source src="shots/play.webm" type="video/webm">
+          <source src="shots/play.mp4" type="video/mp4">
+        </video>
+        <figcaption>Play: what this run will use and the runtime's latest news. This clip has no sound. <button type="button" id="pause">Pause The Clip</button></figcaption>
+      </figure>
       <figure class="settings">
         <a href="shots/settings.webp">
           <picture>
             <source media="(max-width: 700px)" srcset="shots/settings-phone.webp" width="964" height="1104">
-            <img src="shots/settings.webp" width="1600" height="1018" alt="Game Settings, Video tab: frame generation, NVIDIA Reflex, exposure, gamma, motion blur and texture detail, each with an explanation beside the list">
+            <img src="shots/settings.webp" loading="lazy" width="1600" height="1018" alt="Game Settings, Video tab: display mode, frame-rate cap, DLSS upscaling, frame generation, NVIDIA Reflex and texture detail, with an explanation beside the list">
           </picture>
         </a>
         <figcaption>Game Settings: picture and performance settings, each with an explanation beside it.</figcaption>
@@ -91,6 +102,7 @@
       </figure>
       <!-- the app's own sidebar, clickable; the tabs above do the same for keyboards -->
       <div class="hotspots" aria-hidden="true">
+        <label for="p-play" title="Show Play"></label>
         <label for="p-settings" title="Show Game Settings"></label>
         <label for="p-options" title="Show Launch Options"></label>
         <label for="p-controls" title="Show Controls"></label>
@@ -106,9 +118,9 @@
     <div><dt>Install</dt><dd>Uses a LARP folder you already have, or downloads a LARP release and checks that the file arrived intact. Runs LARP's first-time setup.</dd></div>
     <div><dt>Script Extender</dt><dd>Installs, updates and switches off <a href="https://github.com/letilav0/VISE">VISE</a>, an add-on by letilav0 that lets mods run scripts.</dd></div>
     <div><dt>Game Settings</dt><dd>Built from LARP's own settings file, explanations included. A change rewrites only that one value.</dd></div>
-    <div><dt>Launch Options</dt><dd>GameMode (a Linux tool that favours the running game), the Proton version, your own launch options and a crash log.</dd></div>
+    <div><dt>Launch Options</dt><dd>Your own launch options and a crash log. On Linux also GameMode (a tool that favours the running game) and the Proton version.</dd></div>
     <div><dt>Controls</dt><dd>Rebind the keyboard and mouse without opening a file.</dd></div>
-    <div><dt>Play</dt><dd>Starts the game, keeps a log of what it printed, and shows the notes of LARP's newest release.</dd></div>
+    <div><dt>Play</dt><dd>Starts the game, keeps a log of what it printed, and shows the notes of LARP's newest release. Quiet background music, which you can turn off.</dd></div>
     <div><dt>Run History</dt><dd>Every run's length, result, frame rates and settings. Compare any two side by side, with a graph of the frame rates.</dd></div>
   </dl>
 </section>
@@ -118,33 +130,56 @@
   <p class="intro">A runtime is the separate program that actually runs the game on a PC. Each one is made by its own team, not by Leek Launcher.</p>
   <ul class="runtimes">
     <li><span class="dot on" aria-hidden="true"></span><strong>LARP</strong><span>Supported. Made by the LARP Team.</span></li>
-    <li><span class="dot" aria-hidden="true"></span><strong>Vodka</strong><span>Coming soon. You cannot use it in the launcher yet.</span></li>
+    <li><span class="dot" aria-hidden="true"></span><strong>Vodka</strong><span>Experimental, Linux only: it works in the launcher but has had little testing. Made by its own team.</span></li>
   </ul>
 </section>
 
 <section id="downloads" class="wrap" aria-labelledby="downloads-title">
   <h2 id="downloads-title">Downloads</h2>
-  <p class="intro">Downloads are coming. There is nothing to download yet; the first release will be linked here.</p>
-  <span class="button soon">Downloads Are Coming</span>
+  <p class="intro">Version 0.1.0 for Linux, 64-bit. Both files are the same launcher; pick either one.</p>
+  <div class="actions">
+    <a class="button" href="https://github.com/iSkuffed/leek-launcher/releases/download/v0.1.0/leek-launcher-0.1.0-x86_64.AppImage" data-goatcounter-click="download-appimage">Download AppImage</a>
+    <a class="button" href="https://github.com/iSkuffed/leek-launcher/releases/download/v0.1.0/leek-launcher-0.1.0-x86_64.flatpak" data-goatcounter-click="download-flatpak">Download Flatpak</a>
+    <span class="button soon">Windows Installer Coming Soon</span>
+  </div>
+  <dl class="rows how">
+    <div><dt>AppImage</dt><dd>One file, nothing to install. Allow it to run as a program in the file's properties, then open it.</dd></div>
+    <div><dt>Flatpak</dt><dd>Installs like any other app on most Linux distributions: <code>flatpak install --user leek-launcher-0.1.0-x86_64.flatpak</code>. It is for easy installing, not a sandbox: it can read your files and start programs, as a game launcher has to.</dd></div>
+  </dl>
+  <p class="intro">Older versions and file checksums are on the <a href="https://github.com/iSkuffed/leek-launcher/releases">releases page</a>.</p>
   <h3>What You Will Need</h3>
   <ul class="needs">
-    <li>A Linux computer.</li>
+    <li>A 64-bit Linux computer. The Windows version is not out yet.</li>
     <li>Your own copy of the game. Leek Launcher does not provide one.</li>
-    <li>Proton, Valve's tool for running Windows programs on Linux.</li>
-    <li>umu-launcher, which runs Proton outside Steam.</li>
+    <li>On Linux, Proton (Valve's tool for running Windows programs) and umu-launcher, which runs Proton outside Steam.</li>
   </ul>
 </section>
 </main>
 
 <footer>
   <div class="wrap">
-    <p>Leek Launcher is unofficial. It is not affiliated with, or endorsed by, Rockstar Games, Take-Two Interactive or any runtime project. Grand Theft Auto and GTA are trademarks of Take-Two Interactive. It ships no game files, and each runtime is made by its own team.</p>
+    <p>Leek Launcher is unofficial. It is not affiliated with, or endorsed by, Rockstar Games, Take-Two Interactive, CyberLeek or any runtime project. Grand Theft Auto and GTA are trademarks of Take-Two Interactive. It ships no game files, and each runtime is made by its own team.</p>
     <p>Free software under the GNU General Public License, version 3 or later. Headings are set in Bebas Neue (<a href="fonts/BebasNeue-OFL.txt">SIL Open Font License</a>).</p>
     <p>Made by <a href="https://github.com/iSkuffed">iSkuffed</a>.</p>
     <p>This page counts visits with <a href="https://www.goatcounter.com/">GoatCounter</a>: no cookies, no personal data. The app sends no statistics about you.</p>
   </div>
 </footer>
 
+<script src="haze.js"></script>
+<script>
+  // the Play clip: still for people who ask for less motion
+  (() => {
+    const clip = document.querySelector("video"), button = document.getElementById("pause");
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) { clip.autoplay = false; clip.pause(); }
+    const label = () => button.textContent = clip.paused ? "Play The Clip" : "Pause The Clip";
+    const toggle = () => clip.paused ? clip.play() : clip.pause();
+    button.addEventListener("click", toggle);
+    clip.addEventListener("click", toggle);
+    clip.addEventListener("play", label);
+    clip.addEventListener("pause", label);
+    label();
+  })();
+</script>
 <script data-goatcounter="https://skuffedaf.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script>
 </body>
 </html>

@@ -62,8 +62,10 @@ building. To try a URL before packaging, set `LEEK_LAUNCHER_MUSIC_MANIFEST_URL`
 when running the launcher. This overrides the URL built into the release.
 
 LeekLauncher downloads and checks the track in the background, then caches
-it for offline use. **Launcher Music** on the Play page switches playback on
-or off. The loop stops when the game starts and resumes when the game closes.
+it for offline use. The **Music** controls on the Play page set the volume
+and mute playback. Both settings are saved. The initial volume is 12%, which
+**Reset To 12%** restores. The loop stops when the game starts and resumes
+when the game closes.
 Keeping the manifest URL fixed lets you change the audio URL for future
 downloads, or publish `{"track": null}` to stop offering the download.
 Installations that already have the cached track can keep playing it offline.
