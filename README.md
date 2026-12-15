@@ -1,9 +1,45 @@
-# Leek Launcher
+# Leek Launcher: Unofficial GTA VI PC Launcher For Linux And Windows
 
-An unofficial GTA VI PC launcher for Linux, so that nobody has to edit `.txt` or
-`.ini` files to play. Not affiliated with Rockstar or any runtime project.
+Leek Launcher is a free, open-source (GPL-3.0) **GTA VI PC launcher for Linux and
+Windows** with game-style menus, so nobody has to edit `.txt` or `.ini` files to
+play. It sets up and starts the community GTA VI PC runtimes
+**LARP (LarpCity)** and **Vodka**, and lets you change upscaler (DLSS, FSR, XeSS),
+frame generation, frame cap, Proton version and every game setting from one window.
 
 It needs your own copy of the game. It downloads no game files and changes none.
+Not affiliated with Rockstar, Take-Two or any runtime project.
+
+**[Website and screenshots](https://iskuffed.github.io/leek-launcher/)** ·
+**[Download](https://github.com/iSkuffed/leek-launcher/releases)**
+
+| Platform | Download | Status |
+|---|---|---|
+| Linux | AppImage or Flatpak from the [latest release](https://github.com/iSkuffed/leek-launcher/releases/latest) | Stable |
+| Windows, 64-bit | `leek-launcher-0.9.0-windows-x86_64-setup.exe` from the [Windows beta release](https://github.com/iSkuffed/leek-launcher/releases/tag/v0.9.0-windows-beta) | **Beta**: it installs and opens, but needs testers. Please [report problems](https://github.com/iSkuffed/leek-launcher/issues). |
+
+## Questions
+
+**Is there a launcher for GTA VI on PC?** Rockstar has not released a PC version.
+Leek Launcher is for the community runtimes that run the console build on PC
+(LARP and Vodka), using a copy of the game you own.
+
+**Which runtimes does it support?** LARP (LarpCity), which is the main one, and
+Vodka, which is experimental on Linux. Both can be installed and updated from
+inside the launcher, and you pick the one to use in the sidebar.
+
+**Does it work on Linux?** Yes. It is an AppImage or a Flatpak. You also need
+Proton and `umu-launcher`, which runs Proton outside Steam.
+
+**Does it work on Windows?** There is a beta installer. It needs testers.
+
+**Can I change settings without editing files?** That is what it is for: Game
+Settings come from LARP's own `settings.ini` with its comments as explanations,
+and Launch Options (upscaler, frame generation, DLSS preset, Reflex, frame cap,
+Proton version) are plain words and toggles.
+
+**Which port builds are worth trying?** The Port Watch page lists the GTA VI
+port builds and news from [PortWatch VI](https://portwatch.online/), read once
+an hour, so you never need to open the site.
 
 ## What it does
 
@@ -21,6 +57,9 @@ It needs your own copy of the game. It downloads no game files and changes none.
 - **Run History**: every run's length, result, frame rates and settings, read
   from that log, with any two side by side and a graph of the frame rates.
   `leek-launcher --import-logs <folder>` adds saved game logs to it.
+- **Port Watch**: PortWatch VI's ranking of GTA VI port builds (progress,
+  frame rate, testers, status) and its news log, with a button to open each
+  project's page. Read from portwatch.online once an hour and kept for offline.
 
 **Vodka** (experimental on Linux) can be picked in the sidebar instead: the
 launcher downloads `skuza-oss/vodka` and keeps its saves, settings and Proton
@@ -34,7 +73,7 @@ You need Proton and `umu-launcher` for LARP itself.
     cargo build --release
     ./target/release/leek-launcher
 
-Keys: 1–6 pages, ↑ ↓ rows, ← → values, Q/E tabs, Enter. No gamepad input yet.
+Keys: 1–7 pages, ↑ ↓ rows, ← → values, Q/E tabs, Enter. A gamepad works too.
 
 The launcher keeps `config.toml` in `~/.config/leek-launcher/`, its logs in
 `~/.local/state/leek-launcher/` and downloads in
