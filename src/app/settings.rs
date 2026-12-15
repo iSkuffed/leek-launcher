@@ -838,7 +838,7 @@ impl App {
     }
 
     pub(super) fn change_vodka_resolution(&mut self, event: Event) {
-        const VALUES: &[&str] = &["3440x1440", "2560x1440", "1920x1080", "1280x720"];
+        const VALUES: &[&str] = &["3840x2160", "3440x1440", "2560x1440", "1920x1080", "1280x720"];
         if matches!(event, Event::Reset) {
             let entry = self.config.entry_mut();
             entry.launch.remove("LARP_RESOLUTION");
