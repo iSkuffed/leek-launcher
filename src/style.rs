@@ -353,6 +353,12 @@ pub enum Control {
     /// `‹ value ›`
     Pick(String),
     /// The whole row is the button; `value` says what it is now.
+    /// A button the mouse must hit on the button itself; a click elsewhere on
+    /// the row only selects it. Keys and the pad still press it by selecting.
+    Pin {
+        value: String,
+        action: String,
+    },
     Button {
         value: String,
         action: String,
@@ -586,7 +592,9 @@ pub fn row(
             }
             text
         }
-        Control::Button { value, action } | Control::Greyed { value, action, .. } => {
+        Control::Button { value, action }
+        | Control::Pin { value, action }
+        | Control::Greyed { value, action, .. } => {
             let galley = painter.layout_no_wrap(
                 action.clone(),
                 head(20.0),
@@ -625,7 +633,10 @@ pub fn row(
                 if response.double_clicked() {
                     event = Some(Event::Activate);
                 }
-            } else if response.clicked() {
+            } else if response.clicked()
+                && (!matches!(control, Control::Pin { .. })
+                    || pointer.is_some_and(|p| pill.expand(4.0).contains(p)))
+            {
                 event = Some(Event::Activate);
             }
             action
