@@ -1,4 +1,4 @@
-//! Scoreboard: PortWatch VI's ranking of GTA VI port builds and its news log,
+//! Scoreboard: PortWatch VI's ranking of GTA VI port builds,
 //! and BuildWatch VI's own ranking, each read once an hour from its site so
 //! the sites never have to be opened. The two score differently, so they are
 //! kept as separate lists and their scores are never mixed. The first tab joins
@@ -14,7 +14,7 @@ use super::{
 use crate::style::{Control, Event};
 use launcher::{
     buildwatch, history,
-    portwatch::{self, Build, Report, Story},
+    portwatch::{self, Build, Report},
     report::{self, Community, Group, Outside},
 };
 
@@ -24,7 +24,6 @@ pub(super) enum WatchTab {
     Combined,
     Players,
     PortBuilds,
-    PortNews,
     BuildWatch,
 }
 
@@ -34,7 +33,6 @@ impl WatchTab {
             Self::Combined => "All Sources Combined",
             Self::Players => "Leek Launcher",
             Self::PortBuilds => "PortWatch Builds",
-            Self::PortNews => "PortWatch News",
             Self::BuildWatch => "BuildWatch Builds",
         }
     }
@@ -179,9 +177,6 @@ impl App {
     /// keeps one tab, which says why (still reading, or the error).
     pub(super) fn watch_tabs(&self) -> Vec<WatchTab> {
         let mut tabs = vec![WatchTab::Combined, WatchTab::Players, WatchTab::PortBuilds];
-        if self.watch.as_ref().is_some_and(|r| !r.stories.is_empty()) {
-            tabs.push(WatchTab::PortNews);
-        }
         tabs.push(WatchTab::BuildWatch);
         tabs
     }
@@ -192,7 +187,6 @@ impl App {
             WatchTab::Combined => Context::Combined,
             WatchTab::Players => Context::Players,
             WatchTab::PortBuilds => Context::PortBuilds,
-            WatchTab::PortNews => Context::PortNews,
             WatchTab::BuildWatch => Context::BuildWatch,
         }
     }
@@ -288,44 +282,25 @@ impl App {
             now,
             self.watch_error.is_some(),
         );
-        if tab == WatchTab::PortNews {
-            arrange(
-                report
-                    .stories
-                    .iter()
-                    .map(|story| {
-                        let figures = Sortable {
-                            name: story.title.clone(),
-                            tags: format!("{} {}", story.tag, story.summary),
-                            // 2026-12-11 as a number that grows with the date
-                            nums: vec![story.date.replace('-', "").parse().ok()],
-                            supported: false,
-                        };
-                        (figures, story_row(story, &source))
-                    })
-                    .collect(),
-            )
-        } else {
-            arrange(
-                report
-                    .builds
-                    .iter()
-                    .map(|build| {
-                        let figures = Sortable {
-                            name: build.name.clone(),
-                            tags: build.status.clone(),
-                            nums: vec![
-                                Some(f64::from(build.score)),
-                                (build.fps > 0.0).then_some(f64::from(build.fps)),
-                                Some(f64::from(build.testers)),
-                            ],
-                            supported: supported(build).is_some(),
-                        };
-                        (figures, build_row(build, &source))
-                    })
-                    .collect(),
-            )
-        }
+        arrange(
+            report
+                .builds
+                .iter()
+                .map(|build| {
+                    let figures = Sortable {
+                        name: build.name.clone(),
+                        tags: build.status.clone(),
+                        nums: vec![
+                            Some(f64::from(build.score)),
+                            (build.fps > 0.0).then_some(f64::from(build.fps)),
+                            Some(f64::from(build.testers)),
+                        ],
+                        supported: supported(build).is_some(),
+                    };
+                    (figures, build_row(build, &source))
+                })
+                .collect(),
+        )
     }
 }
 
@@ -514,37 +489,6 @@ fn bw_row(build: &buildwatch::Build, source: &str, split: bool) -> MenuRow {
             "Ranked By Score".to_owned()
         });
     }
-    row.footnote = source.to_owned();
-    row
-}
-
-fn story_row(story: &Story, source: &str) -> MenuRow {
-    let first = story
-        .sources
-        .first()
-        .map(|(_, link)| link.clone())
-        .unwrap_or_default();
-    let mut row = row(
-        Action::Open(first.clone()),
-        story.title.clone(),
-        format!("{}, {}", story.date, story.tag),
-        !first.is_empty(),
-    );
-    row.about = if story.sources.is_empty() {
-        story.summary.clone()
-    } else {
-        let names: Vec<_> = story
-            .sources
-            .iter()
-            .map(|(name, _)| name.as_str())
-            .collect();
-        format!(
-            "{}\n\nSources: {}. Open goes to {} in your browser.",
-            story.summary,
-            names.join(", "),
-            names[0]
-        )
-    };
     row.footnote = source.to_owned();
     row
 }

@@ -1,6 +1,6 @@
 //! The front page: the Play button and what it will start.
 
-use super::{App, Page, notes, portwatch};
+use super::{App, Page, notes};
 use crate::style;
 use eframe::egui::{self, Color32, Frame, Margin, RichText, vec2};
 use launcher::{
@@ -348,11 +348,10 @@ impl App {
     /// PortWatch VI's latest stories, where the run's details used to be.
     fn portwatch_news(&mut self, ui: &mut egui::Ui) {
         let mut open = None;
-        let mut all = false;
         boxed(ui, "PORTWATCH NEWS", |ui| {
             match self.watch.as_ref().filter(|r| !r.stories.is_empty()) {
                 Some(report) => {
-                    for (n, story) in report.stories.iter().take(5).enumerate() {
+                    for (n, story) in report.stories.iter().enumerate() {
                         if n > 0 {
                             ui.add_space(10.0);
                         }
@@ -376,9 +375,6 @@ impl App {
                         });
                     }
                     ui.add_space(10.0);
-                    all = ui
-                        .button(RichText::new("ALL NEWS ON THE SCOREBOARD").font(style::head(18.0)))
-                        .clicked();
                     ui.label(
                         RichText::new(format!(
                             "From PortWatch VI ({}). Leek Launcher has no say in what it reports.",
@@ -402,12 +398,6 @@ impl App {
             && let Err(error) = launcher::host::open(&link)
         {
             self.message = format!("Could not open the page: {error}");
-        }
-        if all {
-            self.go(Page::PortWatch);
-            if let Some(news) = self.watch_tabs().iter().position(|t| matches!(t, portwatch::WatchTab::PortNews)) {
-                self.tab = news;
-            }
         }
     }
 

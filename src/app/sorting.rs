@@ -13,7 +13,6 @@ pub(super) enum Context {
     Combined,
     Players,
     PortBuilds,
-    PortNews,
     BuildWatch,
 }
 
@@ -43,14 +42,12 @@ impl Context {
         const COMBINED: &[By] = &[by("Score", 0, true), by("FPS", 1, true), by("Rating", 2, true), NAME];
         const PLAYERS: &[By] = &[by("FPS", 0, true), by("Runs", 1, true), by("Crashes", 2, false), NAME];
         const PORT: &[By] = &[by("Progress", 0, true), by("FPS", 1, true), by("Testers", 2, true), NAME];
-        const NEWS: &[By] = &[by("Date", 0, true)];
         const BUILDWATCH: &[By] = &[by("Score", 0, true), by("FPS", 1, true), by("Stability", 2, true), NAME];
         match self {
             Self::Runs => RUNS,
             Self::Combined => COMBINED,
             Self::Players => PLAYERS,
             Self::PortBuilds => PORT,
-            Self::PortNews => NEWS,
             Self::BuildWatch => BUILDWATCH,
         }
     }
