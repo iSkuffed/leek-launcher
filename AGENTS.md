@@ -75,3 +75,10 @@ These rules apply to all UI text, settings, and behavior in LarpLauncher.
 
 - New UI elements must be consistent with the launcher's existing theme, typography, colors, and interaction patterns.
 - Any model adding or changing a front-end feature must capture and visually inspect a screenshot of the finished UI to verify that it matches the theme before delivering it. If a screenshot cannot be captured or inspected, report that verification is blocked rather than claiming it was completed.
+
+## 13. Click To Look, Press The Button To Act
+
+- With mouse and keyboard, clicking a row only selects it and shows its details. It never acts.
+- A row that does something (pin, open, download, import, view) has a button on it, and only a click on that button acts. In code this is `Control::Pin`, not `Control::Button`, for every list row whose details pane shows something worth reading before acting (Run History, Mods Browse, assets, releases).
+- Keyboard Enter and the gamepad confirm button still act on the selected row. Gamepad and keyboard behavior never changes because of this rule.
+- Never make a plain row click pin, open, install, download, or navigate. Reviewers: reject any new `Control::Button` on a list row with a details pane.

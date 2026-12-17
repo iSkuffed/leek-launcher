@@ -352,7 +352,7 @@ pub enum Control {
     },
     /// `‹ value ›`
     Pick(String),
-    /// The whole row is the button; `value` says what it is now.
+    /// The whole row is the button; `value` says what it is now. Only for a row with nothing to read first; a list row with a details pane uses `Pin` (AGENTS.md rule 13).
     /// A button the mouse must hit on the button itself; a click elsewhere on
     /// the row only selects it. Keys and the pad still press it by selecting.
     Pin {
