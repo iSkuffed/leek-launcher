@@ -10,6 +10,7 @@ mod graph;
 mod haze;
 mod history;
 mod install;
+mod logs;
 mod music;
 mod neon;
 mod notes;
@@ -19,6 +20,7 @@ mod play;
 mod portwatch;
 mod settings;
 mod sharing;
+mod sorting;
 mod updates;
 
 use crate::style::{self, Control, Event, Icon};
@@ -69,17 +71,19 @@ enum Page {
     Controls,
     Install,
     History,
+    Logs,
     PortWatch,
 }
 
 /// Each page with its sidebar icon; Play has none drawn, so a triangle.
-const PAGES: [(Page, Option<Icon>, &str); 7] = [
+const PAGES: [(Page, Option<Icon>, &str); 8] = [
     (Page::Play, None, "Play"),
     (Page::Settings, Some(Icon::Settings), "Game Settings"),
     (Page::Options, Some(Icon::Options), "Launch Options"),
     (Page::Controls, Some(Icon::Controls), "Controls"),
     (Page::Install, Some(Icon::Install), "Install"),
     (Page::History, Some(Icon::History), "Run History"),
+    (Page::Logs, Some(Icon::Logs), "Logs"),
     (Page::PortWatch, Some(Icon::Watch), "Scoreboard"),
 ];
 
@@ -212,8 +216,11 @@ pub struct App {
     collapsed_settings: HashSet<(usize, String)>,
     settings_search: String,
     settings_search_match: usize,
+    /// How the list on show is sorted and filtered.
+    view: sorting::View,
     controls: controls::Controls,
     play: play::Play,
+    logs: logs::Logs,
     music: music::Music,
     install: install::Install,
     updates: updates::Updates,
@@ -280,6 +287,7 @@ impl App {
             "controls" => Page::Controls,
             "install" => Page::Install,
             "history" => Page::History,
+            "logs" => Page::Logs,
             "portwatch" => Page::PortWatch,
             _ => Page::Play,
         };
@@ -321,8 +329,10 @@ impl App {
             collapsed_settings: HashSet::new(),
             settings_search: String::new(),
             settings_search_match: 0,
+            view: sorting::View::default(),
             controls: controls::Controls::default(),
             play: play::Play::default(),
+            logs: logs::Logs::default(),
             music: music::Music::new(),
             install,
             updates: updates::Updates::default(),
@@ -359,6 +369,10 @@ impl App {
     }
 
     fn go(&mut self, page: Page) {
+        if page != self.page {
+            self.settings_search.clear();
+            self.settings_search_match = 0;
+        }
         self.page = page;
         self.armed = None;
         self.side = None;
@@ -372,7 +386,8 @@ impl App {
             self.builds = self.config.runtime.detect(&config::home());
             self.fetch_releases(false);
         }
-        if page == Page::PortWatch {
+        // the Play page shows PortWatch's news too
+        if page == Page::PortWatch || page == Page::Play {
             self.fetch_watch();
         }
         // one may have been added or removed since
@@ -482,6 +497,7 @@ impl App {
             Page::Controls => self.control_rows(),
             Page::Install => self.install_rows(),
             Page::History => self.history_rows(),
+            Page::Logs => Vec::new(),
             Page::PortWatch => self.watch_rows(),
         };
         if self.config.runtime == Runtime::Vodka
@@ -537,6 +553,11 @@ impl App {
             Page::Settings => self.settings.tabs(),
             Page::Controls => self.controls.tabs(),
             Page::History => vec!["Runs".to_owned(), "Graph".to_owned()],
+            Page::Logs => self
+                .log_files()
+                .iter()
+                .map(|(name, _)| (*name).to_owned())
+                .collect(),
             Page::PortWatch => self
                 .watch_tabs()
                 .iter()
@@ -576,6 +597,8 @@ impl App {
             Key::Num4,
             Key::Num5,
             Key::Num6,
+            Key::Num7,
+            Key::Num8,
         ]
         .into_iter()
         .enumerate()
@@ -757,7 +780,7 @@ impl App {
             let navs = self.pad.poll(focused, self.game_running(), now);
             return self.capture_pad(&navs);
         }
-        if self.page == Page::Settings
+        if matches!(self.page, Page::Settings | Page::Controls)
             && ctx.memory(|memory| memory.has_focus(egui::Id::new("settings-search")))
         {
             if ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter)) {
@@ -767,6 +790,10 @@ impl App {
                     self.jump_to_setting();
                 }
             }
+            return;
+        }
+        if ctx.memory(|memory| memory.has_focus(egui::Id::new("list-filter"))) {
+            // typing a filter; the keys are for the text
             return;
         }
         let music_focused = self.music.has_focus(ctx);
@@ -924,15 +951,6 @@ impl App {
                 style::body(14.0),
                 color,
             );
-            if runtime == Runtime::Vodka {
-                style::help(
-                    ui,
-                    pos2(left + 74.0, rect.center().y),
-                    ui.id().with("vodka-help"),
-                    "Experimental: Vodka's Linux package is new. It may run worse than LARP, or not start.",
-                    color,
-                );
-            }
             response.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::WidgetType::RadioButton, true, runtime.name())
             });
@@ -978,8 +996,8 @@ impl App {
             } else if self.page == Page::Play {
                 hint(ui, Prompt::Play, "PLAY");
                 hint(ui, Prompt::Back, "SIDEBAR");
-            } else if self.page == Page::History && self.tab == 1 {
-                // the graph is for the mouse; there is nothing to move through
+            } else if (self.page == Page::History && self.tab == 1) || self.page == Page::Logs {
+                // the graph and the logs are for the mouse and the scroll wheel; there is nothing to move through
                 hint(ui, Prompt::Back, "SIDEBAR");
                 hint(ui, Prompt::Tabs, "TAB");
             } else {
@@ -1079,8 +1097,13 @@ impl App {
                 });
             });
         }
-        if self.page == Page::Settings {
+        if matches!(self.page, Page::Settings | Page::Controls) {
             ui.add_space(12.0);
+            let search_name = if self.page == Page::Settings {
+                "Search Settings"
+            } else {
+                "Search Controls"
+            };
             let matches = self.settings_search_matches();
             let mut search_changed = false;
             let mut advance = false;
@@ -1101,7 +1124,7 @@ impl App {
                                 18.0,
                                 style::TEXT,
                             );
-                            if icon.on_hover_text("Search Settings").clicked() {
+                            if icon.on_hover_text(search_name).clicked() {
                                 ui.memory_mut(|memory| {
                                     memory.request_focus(egui::Id::new("settings-search"))
                                 });
@@ -1114,7 +1137,7 @@ impl App {
                                     .return_key(None)
                                     .frame(false),
                             )
-                            .on_hover_text("Search Settings")
+                            .on_hover_text(search_name)
                         })
                         .inner
                     })
@@ -1153,41 +1176,54 @@ impl App {
                     }
                 }
                 ui.add_space(20.0);
-                let groups: HashSet<String> = self
+                let groups: HashSet<String> = if self.page != Page::Settings {
+                    HashSet::new()
+                } else {
+                    self
                     .all_rows()
                     .into_iter()
                     .filter_map(|row| row.group)
-                    .collect();
+                    .collect()
+                };
                 if !groups.is_empty() {
-                    let expand = groups
+                    let folded = groups
                         .iter()
-                        .any(|group| self.collapsed_settings.contains(&(self.tab, group.clone())));
-                    let label = if expand { "EXPAND ALL" } else { "COLLAPSE ALL" };
-                    let response = ui
-                        .add(
-                            egui::Label::new(
-                                RichText::new(label)
-                                    .font(style::head(18.0))
-                                    .color(style::TEXT),
+                        .filter(|group| self.collapsed_settings.contains(&(self.tab, (*group).clone())))
+                        .count();
+                    // both stay in view; one that has nothing to do is dimmed
+                    for (label, expand, tip) in [
+                        ("EXPAND ALL", true, "Show every section on this tab"),
+                        ("COLLAPSE ALL", false, "Hide every section on this tab"),
+                    ] {
+                        let useful = if expand { folded > 0 } else { folded < groups.len() };
+                        let color = if useful { style::TEXT } else { style::DIM.gamma_multiply(0.6) };
+                        let response = ui
+                            .add(
+                                egui::Label::new(
+                                    RichText::new(label).font(style::head(18.0)).color(color),
+                                )
+                                .sense(if useful { Sense::click() } else { Sense::hover() }),
                             )
-                            .sense(Sense::click()),
-                        )
-                        .on_hover_text(if expand {
-                            "Show all sections on this tab"
-                        } else {
-                            "Hide all sections on this tab"
-                        })
-                        .on_hover_cursor(egui::CursorIcon::PointingHand);
-                    if response.clicked() {
-                        for group in groups {
-                            if expand {
-                                self.collapsed_settings.remove(&(self.tab, group));
+                            .on_hover_text(if useful {
+                                tip.to_owned()
+                            } else if expand {
+                                "Every section on this tab is already shown".to_owned()
                             } else {
-                                self.collapsed_settings.insert((self.tab, group));
+                                "Every section on this tab is already hidden".to_owned()
+                            });
+                        if useful && response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                            for group in &groups {
+                                let key = (self.tab, group.clone());
+                                if expand {
+                                    self.collapsed_settings.remove(&key);
+                                } else {
+                                    self.collapsed_settings.insert(key);
+                                }
                             }
+                            self.selected = 0;
+                            self.armed = None;
                         }
-                        self.selected = 0;
-                        self.armed = None;
+                        ui.add_space(8.0);
                     }
                 }
             });
@@ -1199,6 +1235,7 @@ impl App {
                 self.jump_to_setting();
             }
         }
+        self.sort_bar(ui);
         ui.add_space(12.0);
     }
 
@@ -1210,7 +1247,7 @@ impl App {
         }
         let original_tab = self.tab;
         let mut matches = Vec::new();
-        for tab in 0..self.settings.tabs().len() {
+        for tab in 0..self.tab_names().len() {
             self.tab = tab;
             matches.extend(
                 self.all_rows()
@@ -1274,6 +1311,9 @@ impl App {
         }
         if all_rows.is_empty() {
             let why = match self.page {
+                _ if self.view.filtering() && self.sort_context().is_some() => {
+                    "Nothing matches the filters. Press Clear Filters above to see every row."
+                }
                 Page::PortWatch => self.watch_empty(),
                 Page::History => {
                     "No runs recorded yet. Press Play, and the run is listed here once the game closes."
@@ -1303,50 +1343,47 @@ impl App {
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 3.0;
                         let mut visible_n = 0;
-                        for (index, row) in all_rows.iter().enumerate() {
-                            if row.group.as_ref().is_some_and(|group| {
-                                index == 0 || all_rows[index - 1].group.as_ref() != Some(group)
-                            }) {
+                        let mut start = 0;
+                        while start < all_rows.len() {
+                            let group = all_rows[start].group.clone();
+                            let mut end = start + 1;
+                            while end < all_rows.len() && all_rows[end].group == group {
+                                end += 1;
+                            }
+                            let foldable = self.page == Page::Settings && group.is_some();
+                            let collapsed = foldable
+                                && group.as_ref().is_some_and(|group| {
+                                    self.collapsed_settings.contains(&(self.tab, group.clone()))
+                                });
+                            // 1 while the section is shown, 0 once it is folded
+                            let mut open = 1.0;
+                            let mut fold_id = egui::Id::NULL;
+                            if let Some(group) = &group {
+                                fold_id = egui::Id::new(("fold", self.page as u8, self.tab, group));
+                                if foldable {
+                                    open = ui.ctx().animate_bool_with_time(fold_id, !collapsed, FOLD_SECONDS);
+                                }
                                 ui.add_space(13.0);
-                                let group = row.group.as_deref().unwrap_or_default();
-                                let collapsed = self.page == Page::Settings
-                                    && self
-                                        .collapsed_settings
-                                        .contains(&(self.tab, group.to_owned()));
                                 let heading = ui
                                     .horizontal(|ui| {
-                                        let heading =
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(style::title_case(group))
-                                                        .font(style::head(18.0))
-                                                        .color(style::TEXT),
-                                                )
-                                                .sense(if self.page == Page::Settings {
-                                                    Sense::click()
-                                                } else {
-                                                    Sense::hover()
-                                                }),
-                                            );
-                                        if self.page != Page::Settings {
+                                        let heading = ui.add(
+                                            egui::Label::new(
+                                                RichText::new(style::title_case(group))
+                                                    .font(style::head(18.0))
+                                                    .color(style::TEXT),
+                                            )
+                                            .sense(if foldable { Sense::click() } else { Sense::hover() }),
+                                        );
+                                        if !foldable {
                                             return heading;
                                         }
-                                        let (rect, arrow) = ui
-                                            .allocate_exact_size(vec2(12.0, 18.0), Sense::click());
-                                        let c = rect.center();
-                                        let points = if collapsed {
-                                            vec![
-                                                pos2(c.x - 3.0, c.y - 5.0),
-                                                pos2(c.x - 3.0, c.y + 5.0),
-                                                pos2(c.x + 4.0, c.y),
-                                            ]
-                                        } else {
-                                            vec![
-                                                pos2(c.x - 5.0, c.y - 3.0),
-                                                pos2(c.x + 5.0, c.y - 3.0),
-                                                pos2(c.x, c.y + 4.0),
-                                            ]
-                                        };
+                                        let (rect, arrow) =
+                                            ui.allocate_exact_size(vec2(12.0, 18.0), Sense::click());
+                                        // a triangle that turns from pointing right to pointing down
+                                        let (sin, cos) = (open * std::f32::consts::FRAC_PI_2).sin_cos();
+                                        let points = [(-3.0_f32, -5.0_f32), (-3.0, 5.0), (4.0, 0.0)]
+                                            .map(|(x, y)| rect.center() + vec2(x * cos - y * sin, x * sin + y * cos))
+                                            .to_vec();
                                         ui.painter().add(egui::Shape::convex_polygon(
                                             points,
                                             style::TEXT,
@@ -1355,7 +1392,7 @@ impl App {
                                         heading.union(arrow)
                                     })
                                     .inner;
-                                if self.page == Page::Settings
+                                if foldable
                                     && heading
                                         .on_hover_text(if collapsed {
                                             "Expand section"
@@ -1365,39 +1402,41 @@ impl App {
                                         .on_hover_cursor(egui::CursorIcon::PointingHand)
                                         .clicked()
                                 {
-                                    toggle_group = Some((group.to_owned(), collapsed));
+                                    toggle_group = Some((group.clone(), collapsed));
                                 }
                                 ui.add_space(3.0);
                             }
-                            if self.page == Page::Settings
-                                && row.group.as_ref().is_some_and(|group| {
-                                    self.collapsed_settings.contains(&(self.tab, group.clone()))
-                                })
-                            {
-                                continue;
+                            if open >= 1.0 {
+                                let top = ui.cursor().top();
+                                for row in &all_rows[start..end] {
+                                    self.draw_row(ui, row, true, &mut visible_n, &mut happened);
+                                }
+                                let height = ui.cursor().top() - top;
+                                ui.ctx().data_mut(|d| d.insert_temp(fold_id.with("height"), height));
+                            } else if open > 0.0 {
+                                // sliding: the rows are drawn at full size and cut off
+                                // by the height reached so far, and cannot be pressed
+                                let known: Option<f32> = ui.ctx().data(|d| d.get_temp(fold_id.with("height")));
+                                let guess = known.unwrap_or(44.0 * (end - start) as f32);
+                                let eased = open * open * (3.0 - 2.0 * open);
+                                let origin = ui.cursor().min;
+                                let width = ui.available_width();
+                                let cut = Rect::from_min_size(origin, vec2(width, guess * eased));
+                                let mut child = ui.new_child(
+                                    egui::UiBuilder::new()
+                                        .max_rect(Rect::from_min_size(origin, vec2(width, 10_000.0)))
+                                        .layout(Layout::top_down(Align::Min)),
+                                );
+                                child.set_clip_rect(cut.intersect(ui.clip_rect()));
+                                child.set_opacity(open);
+                                for row in &all_rows[start..end] {
+                                    self.draw_row(&mut child, row, false, &mut visible_n, &mut happened);
+                                }
+                                let natural = child.min_rect().height();
+                                ui.ctx().data_mut(|d| d.insert_temp(fold_id.with("height"), natural));
+                                ui.allocate_rect(cut, Sense::hover());
                             }
-                            let n = visible_n;
-                            visible_n += 1;
-                            let selected = n == self.selected;
-                            let (response, event) = style::row(
-                                ui,
-                                &row.label,
-                                &row.control,
-                                selected && self.side.is_none(),
-                                row.flag,
-                                row.can_reset,
-                                row.lock.as_deref(),
-                            );
-                            if selected && self.scroll_to_selected {
-                                response.scroll_to_me(None);
-                            }
-                            if response.clicked() || response.dragged() {
-                                self.selected = n;
-                                self.armed = None;
-                            }
-                            if let Some(event) = event {
-                                happened = Some((n, event));
-                            }
+                            start = end;
                         }
                     });
             });
@@ -1426,6 +1465,50 @@ impl App {
         }
         if let Some((n, event)) = happened {
             self.apply(&rows[n].action, event);
+        }
+    }
+}
+
+/// How long a section takes to fold or unfold.
+const FOLD_SECONDS: f32 = 0.14;
+
+impl App {
+    /// One row of the list. `live` rows can be selected and pressed and take
+    /// the next place in the numbering; the rows of a section on its way in or
+    /// out are only drawn.
+    fn draw_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        row: &MenuRow,
+        live: bool,
+        visible_n: &mut usize,
+        happened: &mut Option<(usize, Event)>,
+    ) {
+        if !live {
+            style::row(ui, &row.label, &row.control, false, row.flag, row.can_reset, row.lock.as_deref());
+            return;
+        }
+        let n = *visible_n;
+        *visible_n += 1;
+        let selected = n == self.selected;
+        let (response, event) = style::row(
+            ui,
+            &row.label,
+            &row.control,
+            selected && self.side.is_none(),
+            row.flag,
+            row.can_reset,
+            row.lock.as_deref(),
+        );
+        if selected && self.scroll_to_selected {
+            response.scroll_to_me(None);
+        }
+        if response.clicked() || response.dragged() {
+            self.selected = n;
+            self.armed = None;
+        }
+        if let Some(event) = event {
+            *happened = Some((n, event));
         }
     }
 }
@@ -1522,7 +1605,11 @@ impl eframe::App for App {
                     if self.page == Page::History {
                         self.history_summary(ui);
                     }
-                    self.menu(ui);
+                    if self.page == Page::Logs {
+                        self.logs(ui);
+                    } else {
+                        self.menu(ui);
+                    }
                 }
             });
 

@@ -67,7 +67,7 @@ impl Prompt {
             (Self::TabNext, Mode::Pad) => &[Rb],
             (Self::Tabs, Mode::Keyboard) => &[Key("Q"), Key("E")],
             (Self::Tabs, Mode::Pad) => &[Lb, Rb],
-            (Self::Page, Mode::Keyboard) => &[Key("1-7")],
+            (Self::Page, Mode::Keyboard) => &[Key("1-8")],
             (Self::Page, Mode::Pad) => &[Lt, Rt],
         }
     }

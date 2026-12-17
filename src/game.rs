@@ -141,7 +141,7 @@ pub fn spawn(
 }
 
 /// `text` without the terminal color codes LARP writes into its log.
-pub(crate) fn without_colors(text: &str) -> String {
+pub fn without_colors(text: &str) -> String {
     let mut parts = text.split('\x1b');
     let mut out = parts.next().unwrap_or("").to_owned();
     for part in parts {

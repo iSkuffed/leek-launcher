@@ -88,16 +88,6 @@ impl Settings {
             .iter()
             .any(|item| item.env.as_deref() == Some(var))
     }
-
-    /// What `settings.ini` sets for `var`, unless it leaves it to the game.
-    pub(super) fn value(&self, var: &str) -> Option<&str> {
-        self.doc
-            .items
-            .iter()
-            .find(|item| item.env.as_deref() == Some(var))
-            .map(|item| item.value.as_str())
-            .filter(|value| !value.eq_ignore_ascii_case("default"))
-    }
 }
 
 fn parse_game_values(xml: &str) -> HashMap<String, String> {

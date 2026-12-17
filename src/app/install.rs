@@ -281,6 +281,25 @@ impl App {
         let usable = entry.dir.as_deref().is_some_and(|d| self.config.runtime.is_dir(d));
         let release = self.install.larp(entry.prerelease).map(|a| a.tag.as_str());
         up_to_date(entry.dir.as_deref(), usable, &self.install_root(), release)
+            || self.installed_is(release)
+    }
+
+    /// The version a Vodka folder holds, from its own changelog: a folder put
+    /// there by hand is not under the launcher's install folder, so the
+    /// folder's name says nothing about it.
+    fn installed_version(&self) -> Option<String> {
+        let dir = self.config.entry().dir.as_deref()?;
+        (self.config.runtime == Runtime::Vodka && vodka::is_dir(dir))
+            .then(|| vodka::version(dir))
+            .flatten()
+    }
+
+    /// Whether the folder in use holds `release` or a newer one.
+    fn installed_is(&self, release: Option<&str>) -> bool {
+        let (Some(have), Some(release)) = (self.installed_version(), release) else {
+            return false;
+        };
+        vodka::at_least(&have, release)
     }
 
     fn setup_ready(&self) -> bool {
@@ -392,7 +411,13 @@ impl App {
                 action: "DOWNLOAD".to_owned(),
                 why: ALREADY_CURRENT.to_owned(),
             },
-            (None, Some(asset)) => button(format!("{} MB", asset.size / 1_000_000), "DOWNLOAD"),
+            (None, Some(asset)) => {
+                let size = format!("{} MB", asset.size / 1_000_000);
+                match self.installed_version() {
+                    Some(have) => button(format!("{asset_tag} available, you have {have}, {size}", asset_tag = asset.tag), "UPDATE"),
+                    None => button(size, "DOWNLOAD"),
+                }
+            }
             (None, None) => button(self.install.state(), "RETRY"),
         };
         let mut download = row(

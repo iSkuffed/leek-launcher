@@ -23,8 +23,8 @@ Not affiliated with Rockstar, Take-Two or any runtime project.
 Leek Launcher is for the community runtimes that run the console build on PC
 (LARP and Vodka), using a copy of the game you own.
 
-**Which runtimes does it support?** LARP (LarpCity), which is the main one, and
-Vodka, which is experimental on Linux. Both can be installed and updated from
+**Which runtimes does it support?** LARP (LarpCity) and Vodka (Linux).
+Both can be installed and updated from
 inside the launcher, and you pick the one to use in the sidebar.
 
 **Does it work on Linux?** Yes. It is an AppImage or a Flatpak. You also need
@@ -88,7 +88,7 @@ credited to each and kept apart, since each scores differently.
   (or Delete while the bar has keyboard focus) sets it back. Both settings are
   saved. The track downloads in the background and is kept for offline use.
 
-**Vodka** (experimental on Linux) can be picked in the sidebar instead: the
+**Vodka** (Linux) can be picked in the sidebar instead: the
 launcher downloads `skuza-oss/vodka` and keeps its saves, settings and Proton
 prefix in `~/.local/share/leek-launcher/vodka-data/`, so a Vodka set up by hand
 is not written to. It has no VISE or Controls page yet.

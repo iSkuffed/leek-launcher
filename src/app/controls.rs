@@ -7,6 +7,7 @@ use eframe::egui::{self, Align, Key, Layout, PointerButton, RichText};
 use launcher::runtime::{
     Runtime,
     Vars,
+    vodka_controls as vodka,
     larp::{
         controls::{self, BINDINGS, Doc, Edit, GROUPS, Opt, Profile},
         env, ini,
@@ -24,11 +25,17 @@ pub(super) enum Row {
     Option(Opt),
     /// An index into `BINDINGS`.
     Binding(usize),
+    /// Vodka's: a choice on the General tab.
+    VodkaOption(vodka::Opt),
+    /// Vodka's: an index into its own `BINDINGS`.
+    VodkaBinding(usize),
 }
 
 /// A row waiting for a key.
 struct Capture {
     binding: usize,
+    /// `binding` is an index into Vodka's table.
+    vodka: bool,
     /// The key joins the ones there instead of replacing them.
     add: bool,
     /// A modifier held down: the key itself, if let go with nothing else.
@@ -184,7 +191,18 @@ impl App {
         let state = &mut self.controls;
         state.looked = Some(Instant::now());
         if self.config.runtime == Runtime::Vodka {
-            state.problem = Some("Vodka keeps its key bindings in its own file, bindings.ini, which this page cannot change yet.".to_owned());
+            let dir = self.config.entry().dir.as_deref();
+            let Some(dir) = dir.filter(|d| Runtime::Vodka.is_dir(d)) else {
+                state.problem = Some("Set up Vodka on the Install page first.".to_owned());
+                return;
+            };
+            state.path = dir.join("bindings.ini");
+            (state.bytes, state.problem) = match std::fs::read(&state.path) {
+                Ok(bytes) => (bytes, None),
+                // Vodka writes it the first time it runs
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => (Vec::new(), None),
+                Err(error) => (Vec::new(), Some(format!("Your controls could not be read: {error}"))),
+            };
             return;
         }
         let Some(build) = self.config.entry().dir.as_ref() else {
@@ -250,6 +268,9 @@ impl App {
             "The game is running. Changing anything in its F10 menu now undoes changes made here."
                 .to_owned()
         });
+        if self.config.runtime == Runtime::Vodka {
+            return self.vodka_control_rows(running);
+        }
         let env = self.control_env();
         let doc = &self.controls.doc;
         let footnote = |default: String| format!("Reset Value: {default}\nApplies on next launch.");
@@ -403,6 +424,22 @@ impl App {
         match row {
             Row::Profile => self.change_profile(event),
             Row::Option(option) => self.change_control_option(option, event),
+            Row::VodkaOption(option) => self.change_vodka_option(option, event),
+            Row::VodkaBinding(n) => {
+                let binding = &vodka::BINDINGS[n];
+                let has_key = !vodka::keys(&self.controls.bytes, binding).is_empty();
+                let add = match event {
+                    Event::Reset => {
+                        let keys = vodka::default_keys(binding);
+                        return self.edit_vodka(|bytes| vodka::set_keys(bytes, binding, &keys));
+                    }
+                    Event::Activate => false,
+                    Event::Step(1) => has_key,
+                    _ => return,
+                };
+                self.controls.capture =
+                    Some(Capture { binding: n, vodka: true, add, held: None, armed: false });
+            }
             Row::Binding(n) => {
                 let binding = &BINDINGS[n];
                 let has_key = !self
@@ -420,12 +457,115 @@ impl App {
                 };
                 self.controls.capture = Some(Capture {
                     binding: n,
+                    vodka: false,
                     add,
                     held: None,
                     armed: false,
                 });
             }
         }
+    }
+
+    /// Makes `edit` in Vodka's file as it is now, and writes it if that changed.
+    fn edit_vodka(&mut self, edit: impl FnOnce(&[u8]) -> Vec<u8>) {
+        self.read_controls();
+        if self.controls.problem.is_some() {
+            return;
+        }
+        let new = edit(&self.controls.bytes);
+        if new == self.controls.bytes {
+            return;
+        }
+        match ini::save(&self.controls.path, &new) {
+            Ok(()) => self.message.clear(),
+            Err(error) => self.message = format!("Not saved: {error:#}"),
+        }
+        self.read_controls();
+    }
+
+    fn change_vodka_option(&mut self, option: vodka::Opt, event: Event) {
+        let now = vodka::value(&self.controls.bytes, option);
+        let values = option.values();
+        let at = values.iter().position(|v| *v == now).unwrap_or(0) as i32;
+        let value = match event {
+            Event::Reset => option.default(),
+            Event::Step(by) => values[(at + by).rem_euclid(values.len() as i32) as usize],
+            Event::Activate => values[(at + 1) as usize % values.len()],
+            Event::Set(_) => return,
+        };
+        self.edit_vodka(|bytes| vodka::set(bytes, option.key(), value));
+    }
+
+    /// The same page for Vodka: its own file, its own list of actions.
+    fn vodka_control_rows(&self, running: Option<String>) -> Vec<MenuRow> {
+        let bytes = &self.controls.bytes;
+        let footnote = |default: String| format!("Reset Value: {default}\nApplies at once, also while the game runs.");
+        let row = |action, group: &str, label: &str, control, about: &str, default: String| MenuRow {
+            group: Some(group.to_owned()),
+            action: Action::Controls(action),
+            label: label.to_owned(),
+            control,
+            about: about.to_owned(),
+            warning: running.clone(),
+            flag: false,
+            footnote: footnote(default),
+            can_reset: true,
+            lock: None,
+        };
+        if self.tab == 0 {
+            let shown = |option: vodka::Opt, value: &str| match (option, value) {
+                (vodka::Opt::AutoCenter, "on") => "Always",
+                (vodka::Opt::AutoCenter, "auto") => "After a pause",
+                (vodka::Opt::AutoCenter, _) => "Never",
+                (_, "1") => "Yes",
+                _ => "No",
+            };
+            return vodka::Opt::ALL
+                .into_iter()
+                .map(|option| {
+                    let (group, label, about) = match option {
+                        vodka::Opt::InvertY => ("Camera", "Invert look up / down", "Move the mouse forward to look down."),
+                        vodka::Opt::WheelWeaponSwitch => ("Weapons", "Mouse wheel switches weapons", "Scroll the mouse wheel to change weapon."),
+                        vodka::Opt::AutoCenter => ("Camera", "Camera auto-center", "Whether the camera swings back behind your vehicle.\n\nAfter a pause: it stays where you put it while you use the mouse, then returns."),
+                        vodka::Opt::KeyboardDriving => ("Driving", "Keyboard driving", "Drive with the move keys: forward and back are gas and brake, left and right steer. The keys on the Driving tab work only with this on."),
+                    };
+                    let value = vodka::value(bytes, option);
+                    row(
+                        Row::VodkaOption(option),
+                        group,
+                        label,
+                        Control::Pick(shown(option, &value).to_owned()),
+                        about,
+                        shown(option, option.default()).to_owned(),
+                    )
+                })
+                .collect();
+        }
+        vodka::BINDINGS
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| b.group + 1 == self.tab)
+            .map(|(n, binding)| {
+                let keys = vodka::keys(bytes, binding);
+                let listening = self.controls.capture.as_ref().filter(|c| c.vodka && c.binding == n);
+                let replacing = listening.is_some_and(|c| !c.add);
+                let mut out = row(
+                    Row::VodkaBinding(n),
+                    GROUPS[binding.group],
+                    binding.label,
+                    Control::Keys {
+                        add: !keys.is_empty() && listening.is_none(),
+                        keys: if replacing { Vec::new() } else { keys },
+                        shared: Vec::new(),
+                        listening: listening.is_some(),
+                    },
+                    binding.about,
+                    key_list(&vodka::default_keys(binding)),
+                );
+                out.group = Some(GROUPS[binding.group].to_owned());
+                out
+            })
+            .collect()
     }
 
     fn change_profile(&mut self, event: Event) {
@@ -488,6 +628,21 @@ impl App {
         let Some(capture) = self.controls.capture.take() else {
             return;
         };
+        if capture.vodka {
+            let binding = &vodka::BINDINGS[capture.binding];
+            let mut keys = if capture.add {
+                vodka::keys(&self.controls.bytes, binding)
+            } else {
+                Vec::new()
+            };
+            match vk {
+                Some(vk) if keys.contains(&vk) => return,
+                Some(vk) => keys.push(vk),
+                None if capture.add => return,
+                None => {}
+            }
+            return self.edit_vodka(|bytes| vodka::set_keys(bytes, binding, &keys));
+        }
         let binding = &BINDINGS[capture.binding];
         let mut keys = if capture.add {
             self.controls.doc.keys(binding, &self.control_env())

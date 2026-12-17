@@ -1,7 +1,7 @@
 //! The front page: the Play button and what it will start.
 
-use super::{App, Page, notes, short};
-use crate::style::{self, shown};
+use super::{App, Page, notes, portwatch};
+use crate::style;
 use eframe::egui::{self, Color32, Frame, Margin, RichText, vec2};
 use launcher::{
     game, history,
@@ -28,7 +28,6 @@ pub(super) struct Play {
     seen: bool,
     looked: Option<Instant>,
     log: Option<PathBuf>,
-    tail: String,
     /// The game's launch script ended badly.
     failed: bool,
 }
@@ -65,9 +64,6 @@ impl App {
             play.failed |= *task == Task::Game && !status.success();
             play.ended = Some((*task, how));
             play.child = None;
-        }
-        if let Some(log) = &play.log {
-            play.tail = game::tail(game_log.as_deref().unwrap_or(log), 10);
         }
         // a run is over once neither our script nor any game is there; this
         // also files one that outlived an earlier launcher
@@ -183,7 +179,6 @@ impl App {
                 self.play.child = Some((task, child));
                 self.play.ended = None;
                 self.play.log = Some(log);
-                self.play.tail.clear();
                 self.message.clear();
             }
             Err(error) => self.message = format!("{error:#}"),
@@ -289,6 +284,7 @@ impl App {
                     ui.add_space(14.0);
                     ui.label(RichText::new(self.status()).size(15.0));
                     self.recommendation(ui);
+                    self.vise_warning(ui);
                 },
             );
             ui.add_space(24.0);
@@ -300,12 +296,33 @@ impl App {
                 egui::ScrollArea::vertical()
                     .id_salt("front")
                     .show(ui, |ui| {
-                        self.card(ui);
+                        self.portwatch_news(ui);
                         ui.add_space(12.0);
                         self.news(ui);
                     });
             });
         });
+    }
+
+    /// VISE loads only with the controller override set, so say so here.
+    fn vise_warning(&self, ui: &mut egui::Ui) {
+        if self.linux_env.contains_key("WINEDLLOVERRIDES")
+            && matches!(
+                self.vise_state(),
+                Some(vise::State::Installed { enabled: true, .. })
+            )
+        {
+            ui.add_space(8.0);
+            ui.add(
+                egui::Label::new(
+                    RichText::new(
+                        "Set the VISE controller override in Launch Options or VISE will not load.",
+                    )
+                    .color(style::WARN),
+                )
+                .wrap(),
+            );
+        }
     }
 
     /// One quiet line, only when the shared results of players with this PC's
@@ -328,125 +345,70 @@ impl App {
         .on_hover_text(why);
     }
 
-    /// What Play will start, and the script's last lines once it ran.
-    fn card(&mut self, ui: &mut egui::Ui) {
-        boxed(ui, "THIS RUN", |ui| {
-            let fact = |ui: &mut egui::Ui, name: &str, value: String| {
-                ui.horizontal(|ui| {
-                    ui.add_sized([120.0, 18.0], |ui: &mut egui::Ui| {
-                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            ui.label(RichText::new(name).size(13.0).color(style::DIM))
-                        })
-                        .inner
-                    });
-                    ui.add(egui::Label::new(RichText::new(value).size(14.0)).truncate());
-                });
-            };
-            let path = |p: &Option<PathBuf>| p.as_deref().map_or("Not Set".to_owned(), short);
-            fact(
-                ui,
-                self.config.runtime.name(),
-                path(&self.config.entry().dir),
-            );
-            fact(ui, "Game", path(&self.config.game_exe));
-            let value = |var: &str| {
-                env::effective(
-                    var,
-                    &self.config.entry().launch,
-                    &self.linux_env,
-                    &self.data_home,
-                    self.config.runtime)
-                .map(|(v, _)| v)
-                .or_else(|| self.settings.value(var).map(str::to_owned))
-                .unwrap_or_else(|| "Game Chooses".to_owned())
-            };
-            fact(
-                ui,
-                "Upscaler",
-                format!(
-                    "{}, {}",
-                    shown(&value("LARP_UPSCALER")),
-                    shown(&value("LARP_UPSCALER_SCALE"))
-                ),
-            );
-            fact(
-                ui,
-                "Frame Generation",
-                shown(&value("LARP_FRAME_GENERATION")),
-            );
-            // VISE loads into LARP's folder only
-            let larp = self.config.runtime == Runtime::Larp;
-            if larp {
-                let vise_text = match self.vise_state() {
-                    Some(vise::State::Installed { enabled, version }) => format!(
-                        "{}{}",
-                        if enabled { "on" } else { "off" },
-                        version.map_or(String::new(), |v| format!(" (v{v})"))
-                    ),
-                    _ => "Not Installed".to_owned(),
-                };
-                fact(ui, "VISE", shown(&vise_text));
-            }
-            if self.linux_env.contains_key("WINEDLLOVERRIDES")
-                && matches!(
-                    self.vise_state(),
-                    Some(vise::State::Installed { enabled: true, .. })
-                )
-            {
-                ui.label(
-                    RichText::new(
-                        "Set the VISE controller override in Launch Options or VISE will not load.",
-                    )
-                    .color(style::WARN),
-                );
-            }
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                if larp {
-                    match self.vise_button() {
-                        Ok(action) => {
-                            if ui
-                                .button(
-                                    RichText::new(format!("VISE: {action}")).font(style::head(20.0)),
-                                )
-                                .clicked()
-                            {
-                                self.install_vise();
+    /// PortWatch VI's latest stories, where the run's details used to be.
+    fn portwatch_news(&mut self, ui: &mut egui::Ui) {
+        let mut open = None;
+        let mut all = false;
+        boxed(ui, "PORTWATCH NEWS", |ui| {
+            match self.watch.as_ref().filter(|r| !r.stories.is_empty()) {
+                Some(report) => {
+                    for (n, story) in report.stories.iter().take(5).enumerate() {
+                        if n > 0 {
+                            ui.add_space(10.0);
+                        }
+                        ui.add(egui::Label::new(RichText::new(&story.title).font(style::head(21.0))).wrap());
+                        ui.label(
+                            RichText::new(format!("{}, {}", story.date, story.tag))
+                                .size(12.5)
+                                .color(style::DIM),
+                        );
+                        ui.add(egui::Label::new(RichText::new(&story.summary).size(14.0)).wrap());
+                        ui.horizontal_wrapped(|ui| {
+                            for (name, link) in &story.sources {
+                                if ui
+                                    .button(RichText::new(name.to_uppercase()).font(style::head(16.0)))
+                                    .on_hover_text(format!("Opens {link} in your browser"))
+                                    .clicked()
+                                {
+                                    open = Some(link.clone());
+                                }
                             }
-                        }
-                        Err(why) => {
-                            ui.add_enabled(
-                                false,
-                                egui::Button::new(RichText::new("VISE").font(style::head(20.0))),
-                            )
-                            .on_disabled_hover_text(why);
-                        }
+                        });
                     }
-                }
-                if let Some(log) = &self.play.log
-                    && ui
-                        .button(RichText::new("OPEN LOG").font(style::head(20.0)))
-                        .clicked()
-                    && let Err(error) =
-                        launcher::host::open(self.game_log().as_ref().unwrap_or(log))
-                {
-                    self.message = format!("Could not open the log: {error}");
-                }
-            });
-            if !self.play.tail.is_empty() {
-                ui.add_space(8.0);
-                for line in self.play.tail.lines() {
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(line).monospace().size(11.0).color(style::DIM),
-                        )
-                        .truncate(),
+                    ui.add_space(10.0);
+                    all = ui
+                        .button(RichText::new("ALL NEWS ON THE SCOREBOARD").font(style::head(18.0)))
+                        .clicked();
+                    ui.label(
+                        RichText::new(format!(
+                            "From PortWatch VI ({}). Leek Launcher has no say in what it reports.",
+                            launcher::portwatch::URL
+                        ))
+                        .size(12.0)
+                        .color(style::DIM),
                     );
+                }
+                None => {
+                    let why = match (&self.watch_error, self.watching) {
+                        (Some(error), _) => error.as_str(),
+                        (None, true) => "Reading portwatch.online…",
+                        (None, false) => "Nothing is listed on portwatch.online.",
+                    };
+                    ui.label(RichText::new(why).color(style::DIM));
                 }
             }
         });
-        // VISE's version is asked for here too, for the button above
-        self.fetch_releases(false);
+        if let Some(link) = open
+            && let Err(error) = launcher::host::open(&link)
+        {
+            self.message = format!("Could not open the page: {error}");
+        }
+        if all {
+            self.go(Page::PortWatch);
+            if let Some(news) = self.watch_tabs().iter().position(|t| matches!(t, portwatch::WatchTab::PortNews)) {
+                self.tab = news;
+            }
+        }
     }
 
     /// The notes of the runtime's newest release, from GitHub.

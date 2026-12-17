@@ -3,6 +3,7 @@
 
 pub mod larp;
 pub mod vodka;
+pub mod vodka_controls;
 
 use crate::{config::Entry, game, net::Asset};
 use anyhow::{Context as _, Result, bail};

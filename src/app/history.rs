@@ -1,6 +1,9 @@
 //! Run History: one row per run, and two runs side by side.
 
-use super::{Action, App, MenuRow};
+use super::{
+    Action, App, MenuRow,
+    sorting::RUNTIMES,
+};
 use crate::style::{self, Control, Event, shown};
 use eframe::egui::{self, RichText, Sense, vec2};
 use launcher::history::{self, Outcome, Run};
@@ -67,15 +70,53 @@ fn setting_value(run: &Run, name: &str) -> String {
         .map_or("Game Chooses".to_owned(), |v| shown(v))
 }
 
+/// Whether a run ended the way the filter asks (an index into `RESULTS`).
+fn ended_as(run: &Run, result: usize) -> bool {
+    match (result, run.outcome) {
+        (0, _) | (1, Outcome::Clean) | (2, Outcome::Crashed(_)) | (3, Outcome::DidNotStart) | (4, Outcome::Stopped) => true,
+        _ => false,
+    }
+}
+
 impl App {
+    /// The runs the filters let through, in the order chosen.
+    pub(super) fn shown_runs(&self) -> Vec<&Run> {
+        let query = self.view.text.trim().to_lowercase();
+        let runtime = (self.view.runtime > 0).then(|| RUNTIMES[self.view.runtime]);
+        let mut runs: Vec<&Run> = self
+            .runs
+            .iter()
+            .filter(|run| ended_as(run, self.view.result))
+            .filter(|run| runtime.is_none_or(|name| run.settings.get("runtime").is_some_and(|r| r == name)))
+            .filter(|run| query.is_empty() || run.build.to_lowercase().contains(&query))
+            .collect();
+        if let Some((by, biggest_first)) = self.view.sort {
+            let figure = |run: &Run| match by {
+                0 => Some(run.started as f64),
+                1 => run.fps.map(f64::from),
+                2 => run.low_fps.map(f64::from),
+                _ => Some(run.seconds as f64),
+            };
+            runs.sort_by(|a, b| match (figure(a), figure(b)) {
+                (None, None) => b.started.cmp(&a.started),
+                // a run without the figure goes last either way
+                (None, _) => std::cmp::Ordering::Greater,
+                (_, None) => std::cmp::Ordering::Less,
+                (Some(x), Some(y)) if biggest_first => y.total_cmp(&x),
+                (Some(x), Some(y)) => x.total_cmp(&y),
+            });
+        }
+        runs
+    }
+
     pub(super) fn history_rows(&self) -> Vec<MenuRow> {
         // the Graph tab has no rows
         if self.tab == 1 {
             return Vec::new();
         }
         let now = history::now();
-        self.runs
-            .iter()
+        self.shown_runs()
+            .into_iter()
             .map(|run| {
                 let pinned = self.pinned == Some(run.started);
                 let action = match self.pinned {
@@ -180,7 +221,8 @@ impl App {
 
     /// The selected run, beside the pinned one when that is another.
     pub(super) fn history_detail(&self, ui: &mut egui::Ui) {
-        let Some(run) = self.runs.get(self.selected) else {
+        let shown = self.shown_runs();
+        let Some(run) = shown.get(self.selected).copied() else {
             return;
         };
         let pinned = self

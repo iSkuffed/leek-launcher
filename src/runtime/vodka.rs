@@ -30,6 +30,31 @@ pub fn is_dir(dir: &Path) -> bool {
     dir.join("vodka.exe").is_file() && dir.join("linux/run.sh").is_file()
 }
 
+/// The version a Vodka folder holds: the newest heading of its CHANGELOG.md,
+/// such as "0.7.3" from "## 0.7.3 - Zero-rebuild fix".
+pub fn version(dir: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(dir.join("CHANGELOG.md")).ok()?;
+    text.lines()
+        .find_map(|line| line.strip_prefix("## "))
+        .and_then(|heading| heading.split_whitespace().next())
+        .map(|word| word.trim_start_matches('v').to_owned())
+        .filter(|word| word.chars().next().is_some_and(|c| c.is_ascii_digit()))
+}
+
+/// The numbers of a version such as "v0.7.10", for comparing.
+fn numbers(version: &str) -> Vec<u32> {
+    version
+        .trim_start_matches('v')
+        .split(|c: char| !c.is_ascii_digit())
+        .filter_map(|part| part.parse().ok())
+        .collect()
+}
+
+/// Whether `have` is `release` or newer.
+pub fn at_least(have: &str, release: &str) -> bool {
+    numbers(have) >= numbers(release)
+}
+
 pub fn releases() -> Result<Vec<Asset>> {
     net::releases(REPO, |name| name == PACKAGE)
 }
@@ -243,5 +268,24 @@ mod tests {
         assert_eq!(env["LARP_UPSCALER"], "xess");
         assert_eq!(env["LARP_FRAME_RATE"], "20");
         assert_eq!(env["LARP_UPSCALER_SCALE"], "0.5");
+    }
+}
+
+#[cfg(test)]
+mod version_tests {
+    use super::*;
+
+    #[test]
+    fn versions_compare_by_number() {
+        assert!(at_least("0.7.7", "v0.7.7"));
+        assert!(at_least("0.7.10", "v0.7.7"));
+        assert!(!at_least("0.7.3", "v0.7.7"));
+    }
+
+    #[test]
+    fn reads_the_newest_changelog_heading() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("CHANGELOG.md"), "# Changelog\n\n## 0.7.3 - Fix\n\n## 0.7.2 - Old\n").unwrap();
+        assert_eq!(version(dir.path()).as_deref(), Some("0.7.3"));
     }
 }

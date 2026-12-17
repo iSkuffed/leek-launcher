@@ -7,7 +7,10 @@
 
 use std::collections::HashMap;
 
-use super::{Action, App, Done, MenuRow};
+use super::{
+    Action, App, Done, MenuRow,
+    sorting::{Context, Sortable},
+};
 use crate::style::{Control, Event};
 use launcher::{
     buildwatch, history,
@@ -183,6 +186,17 @@ impl App {
         tabs
     }
 
+    /// What the tab on show can be sorted by.
+    pub(super) fn watch_context(&self) -> Context {
+        match self.watch_tab() {
+            WatchTab::Combined => Context::Combined,
+            WatchTab::Players => Context::Players,
+            WatchTab::PortBuilds => Context::PortBuilds,
+            WatchTab::PortNews => Context::PortNews,
+            WatchTab::BuildWatch => Context::BuildWatch,
+        }
+    }
+
     fn watch_tab(&self) -> WatchTab {
         let tabs = self.watch_tabs();
         tabs.get(self.tab).copied().unwrap_or(tabs[0])
@@ -224,11 +238,13 @@ impl App {
     pub(super) fn watch_rows(&self) -> Vec<MenuRow> {
         let now = history::now();
         let tab = self.watch_tab();
+        let context = self.watch_context();
+        let arrange = |items| self.view.arrange(context, items);
         if tab == WatchTab::Combined {
-            return self.combined_tab(now);
+            return arrange(self.combined_tab(now));
         }
         if tab == WatchTab::Players {
-            return self.community_rows(now);
+            return arrange(self.community_rows(now));
         }
         if tab == WatchTab::BuildWatch {
             let Some(report) = &self.build_watch else {
@@ -241,11 +257,26 @@ impl App {
                 now,
                 self.build_watch_error.is_some(),
             );
-            return report
-                .builds
-                .iter()
-                .map(|build| bw_row(build, &source, report.builds.iter().any(|b| b.upcoming)))
-                .collect();
+            return arrange(
+                report
+                    .builds
+                    .iter()
+                    .map(|build| {
+                        let link = build.link.as_deref().unwrap_or_default();
+                        let figures = Sortable {
+                            name: build.name.clone(),
+                            tags: format!("{} {}", build.status, build.author),
+                            nums: vec![
+                                Some(f64::from(build.score)),
+                                build.fps.map(f64::from),
+                                build.stability.map(f64::from),
+                            ],
+                            supported: supported_link(link).is_some(),
+                        };
+                        (figures, bw_row(build, &source, report.builds.iter().any(|b| b.upcoming)))
+                    })
+                    .collect(),
+            );
         }
         let Some(report) = &self.watch else {
             return Vec::new();
@@ -258,17 +289,42 @@ impl App {
             self.watch_error.is_some(),
         );
         if tab == WatchTab::PortNews {
-            report
-                .stories
-                .iter()
-                .map(|story| story_row(story, &source))
-                .collect()
+            arrange(
+                report
+                    .stories
+                    .iter()
+                    .map(|story| {
+                        let figures = Sortable {
+                            name: story.title.clone(),
+                            tags: format!("{} {}", story.tag, story.summary),
+                            // 2026-12-11 as a number that grows with the date
+                            nums: vec![story.date.replace('-', "").parse().ok()],
+                            supported: false,
+                        };
+                        (figures, story_row(story, &source))
+                    })
+                    .collect(),
+            )
         } else {
-            report
-                .builds
-                .iter()
-                .map(|build| build_row(build, &source))
-                .collect()
+            arrange(
+                report
+                    .builds
+                    .iter()
+                    .map(|build| {
+                        let figures = Sortable {
+                            name: build.name.clone(),
+                            tags: build.status.clone(),
+                            nums: vec![
+                                Some(f64::from(build.score)),
+                                (build.fps > 0.0).then_some(f64::from(build.fps)),
+                                Some(f64::from(build.testers)),
+                            ],
+                            supported: supported(build).is_some(),
+                        };
+                        (figures, build_row(build, &source))
+                    })
+                    .collect(),
+            )
         }
     }
 }
@@ -683,14 +739,26 @@ fn combined_row(entry: &Combined, read: &str) -> MenuRow {
 
 impl App {
     /// The first tab: every site's numbers and our players' results, joined by name.
-    fn combined_tab(&self, now: u64) -> Vec<MenuRow> {
+    fn combined_tab(&self, now: u64) -> Vec<(Sortable, MenuRow)> {
         let Some(community) = &self.community else {
             return Vec::new();
         };
         let read = age(community.fetched, now);
         combined_rows(community)
             .iter()
-            .map(|entry| combined_row(entry, &read))
+            .map(|entry| {
+                let figures = Sortable {
+                    name: entry.name.clone(),
+                    tags: entry.seen.join(" "),
+                    nums: vec![
+                        entry.score.map(f64::from),
+                        entry.fps.map(f64::from),
+                        entry.rating.map(f64::from),
+                    ],
+                    supported: false,
+                };
+                (figures, combined_row(entry, &read))
+            })
             .collect()
     }
 }
@@ -701,7 +769,7 @@ fn count(n: u32, one: &str, many: &str) -> String {
 
 impl App {
     /// Leek Launcher's own results first, then each other site's, apart.
-    fn community_rows(&self, now: u64) -> Vec<MenuRow> {
+    fn community_rows(&self, now: u64) -> Vec<(Sortable, MenuRow)> {
         let Some(community) = &self.community else {
             return Vec::new();
         };
@@ -730,14 +798,28 @@ impl App {
             );
             row.footnote = ours.clone();
             row.group = Some("Leek Launcher Players".to_owned());
-            rows.push(row);
+            let figures = Sortable {
+                name: row.label.clone(),
+                tags: String::new(),
+                nums: Vec::new(),
+                supported: false,
+            };
+            rows.push((figures, row));
         }
-        rows.extend(
-            community
-                .results
-                .iter()
-                .map(|group| group_row(group, &ours, community.min_runs)),
-        );
+        rows.extend(community.results.iter().map(|group| {
+            let runtime = if group.runtime == "vodka" { "Vodka" } else { "LARP" };
+            let figures = Sortable {
+                name: format!("{runtime} On {}", group.gpu),
+                tags: String::new(),
+                nums: vec![
+                    group.fps_median.map(f64::from),
+                    Some(f64::from(group.runs)),
+                    Some(f64::from(group.crash_rate)),
+                ],
+                supported: true,
+            };
+            (figures, group_row(group, &ours, community.min_runs))
+        }));
         rows
     }
 }
