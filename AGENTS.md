@@ -79,6 +79,6 @@ These rules apply to all UI text, settings, and behavior in LarpLauncher.
 ## 13. Click To Look, Press The Button To Act
 
 - With mouse and keyboard, clicking a row only selects it and shows its details. It never acts.
-- A row that does something (pin, open, download, import, view) has a button on it, and only a click on that button acts. In code this is `Control::Pin`, not `Control::Button`, for every list row whose details pane shows something worth reading before acting (Run History, Mods Browse, assets, releases).
+- A row that does something (pin, open, download, import, view, choose) has a button on it, and only a click on that button acts. `Control::Button` enforces this for every row; do not add a way around it.
 - Keyboard Enter and the gamepad confirm button still act on the selected row. Gamepad and keyboard behavior never changes because of this rule.
-- Never make a plain row click pin, open, install, download, or navigate. Reviewers: reject any new `Control::Button` on a list row with a details pane.
+- Never make a plain row click pin, open, install, download, choose, or navigate.

@@ -137,7 +137,7 @@ impl App {
                 MenuRow {
                     action: Action::Run(run.started),
                     label: history::when(run.started, now),
-                    control: Control::Pin {
+                    control: Control::Button {
                         value: format!("{mark}{}", summary.join(", ")),
                         action: action.to_owned(),
                     },

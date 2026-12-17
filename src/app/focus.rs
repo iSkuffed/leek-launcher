@@ -50,7 +50,6 @@ pub fn leaves_page(nav: Nav, control: Option<&Control>) -> bool {
         Nav::Left => match control {
             None | Some(
                 Control::Button { .. }
-                | Control::Pin { .. }
                 | Control::Greyed { .. }
                 | Control::Info(_)
                 | Control::Keys { .. },
