@@ -296,9 +296,9 @@ impl App {
                 egui::ScrollArea::vertical()
                     .id_salt("front")
                     .show(ui, |ui| {
-                        self.portwatch_news(ui);
-                        ui.add_space(12.0);
                         self.news(ui);
+                        ui.add_space(12.0);
+                        self.portwatch_news(ui);
                     });
             });
         });
@@ -415,7 +415,8 @@ impl App {
     fn news(&mut self, ui: &mut egui::Ui) {
         let mut retry = false;
         let mut open = None;
-        boxed(ui, "NEWS", |ui| match self.install.newest() {
+        let title = format!("{} NEWS", self.config.runtime.name().to_uppercase());
+        boxed(ui, &title, |ui| match self.install.newest() {
             Err(why) => {
                 let name = self.config.runtime.name();
                 ui.label(RichText::new(format!("{name} releases: {why}")).color(style::DIM));
@@ -448,7 +449,7 @@ impl App {
                 ui.add_space(6.0);
                 egui::ScrollArea::vertical()
                     .id_salt("news")
-                    .max_height((ui.available_height() - 40.0).max(120.0))
+                    .max_height(240.0)
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         notes::show(ui, &release.notes, &release.page);
