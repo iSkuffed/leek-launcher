@@ -230,6 +230,10 @@ pub struct App {
     game_logo: egui::TextureHandle,
     /// The neon line around it.
     neon: neon::Neon,
+    /// The halo round the Play button.
+    play_neon: neon::Neon,
+    /// The keys or the pad were used last, not the mouse: Play is then selected.
+    by_keys: bool,
     chrome: chrome::Chrome,
     pad: Pad,
     job: Option<Job>,
@@ -341,6 +345,8 @@ impl App {
             sk_logo: style::sk_logo(&cc.egui_ctx),
             game_logo: style::game_logo(&cc.egui_ctx, play_logo),
             neon: neon::Neon::new(&cc.egui_ctx, style::game_logo_file(play_logo)),
+            play_neon: neon::Neon::new(&cc.egui_ctx, &neon::plate_picture(600, 144, 12)),
+            by_keys: false,
             chrome: chrome::Chrome::default(),
             pad: Pad::new(&cc.egui_ctx, options.prompts),
             job: None,
@@ -640,6 +646,7 @@ impl App {
 
     /// What keyboard and pad share: the same action does the same thing.
     fn navigate(&mut self, nav: Nav) {
+        self.by_keys = true;
         // only a second Enter on the same greyed row goes ahead
         if nav != Nav::Select {
             self.armed = None;
@@ -1557,6 +1564,9 @@ impl eframe::App for App {
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.receive();
+        if ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO) {
+            self.by_keys = false;
+        }
         self.poll_updates();
         self.watch();
         self.update_music();

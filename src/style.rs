@@ -826,10 +826,12 @@ fn binding_cap(painter: &Painter, at: Pos2, vk: u8, (fill, on): (Color32, Color3
 }
 
 /// The big white button of the front page.
-pub fn big_button(ui: &mut Ui, text: &str, width: f32, enabled: bool) -> bool {
+/// `selected`: the keys or the pad have it. Gives whether it was pressed, where
+/// it is, and whether it is lit (pointed at, or selected).
+pub fn big_button(ui: &mut Ui, text: &str, width: f32, enabled: bool, selected: bool) -> (bool, Rect, bool) {
     let (rect, response) = ui.allocate_exact_size(vec2(width, 72.0), Sense::click());
     let painter = ui.painter();
-    let lit = enabled && (response.hovered() || response.has_focus());
+    let lit = enabled && (response.hovered() || response.has_focus() || selected);
     // after the R* Games Launcher's: a pale plate shading to grey downwards,
     // with a thin line set in from the edge
     let grey = |v: u8| Color32::from_gray(v);
@@ -859,7 +861,8 @@ pub fn big_button(ui: &mut Ui, text: &str, width: f32, enabled: bool) -> bool {
     }
     painter.text(rect.center(), Align2::CENTER_CENTER, text, head(40.0), INK);
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, text));
-    enabled && response.on_hover_cursor(CursorIcon::PointingHand).clicked()
+    let pressed = enabled && response.on_hover_cursor(CursorIcon::PointingHand).clicked();
+    (pressed, rect, lit)
 }
 
 /// A rounded rectangle shaded from `top` to `bottom`.

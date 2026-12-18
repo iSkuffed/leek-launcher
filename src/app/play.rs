@@ -270,6 +270,8 @@ impl App {
                     };
                     let mut glow = ui.painter().clone();
                     glow.set_clip_rect(sky);
+                    // the button's halo goes under the logo, so it is put here and filled in below
+                    let halo = glow.add(egui::Shape::Noop);
                     self.neon.paint(&glow, at, time);
                     egui::Image::new(&self.game_logo).paint_at(ui, at);
                     ui.add_space(30.0);
@@ -278,7 +280,19 @@ impl App {
                         (Some(_), _) => "SET UP",
                         _ => "PLAY",
                     };
-                    if style::big_button(ui, text, 300.0, !self.busy()) {
+                    let keyed = self.side.is_none() && self.by_keys;
+                    let (pressed, button, lit) =
+                        style::big_button(ui, text, 300.0, !self.busy(), keyed);
+                    let strength = ui
+                        .ctx()
+                        .animate_bool_with_time("play-halo".into(), lit, 0.15);
+                    if strength > 0.0 {
+                        glow.set(
+                            halo,
+                            egui::Shape::Vec(self.play_neon.shapes(button, time, strength)),
+                        );
+                    }
+                    if pressed {
                         self.play_or_set_up();
                     }
                     ui.add_space(14.0);

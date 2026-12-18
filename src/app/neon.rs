@@ -31,6 +31,23 @@ pub struct Neon {
     area: Rect,
 }
 
+/// A white rounded rectangle as a picture, for a halo round a button.
+pub fn plate_picture(width: u32, height: u32, radius: u32) -> Vec<u8> {
+    let inside = |x: u32, y: u32| {
+        let (cx, cy) = (x.clamp(radius, width - 1 - radius), y.clamp(radius, height - 1 - radius));
+        let (dx, dy) = (x.abs_diff(cx), y.abs_diff(cy));
+        dx * dx + dy * dy <= radius * radius
+    };
+    let picture = image::RgbaImage::from_fn(width, height, |x, y| {
+        image::Rgba([255, 255, 255, if inside(x, y) { 255 } else { 0 }])
+    });
+    let mut bytes = Vec::new();
+    picture
+        .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)
+        .expect("a picture in memory");
+    bytes
+}
+
 /// The logo's edge as a closed polygon, in shares of the picture's width and
 /// height, and the picture's height for a width of one.
 fn outline(file: &[u8]) -> (Vec<Pos2>, f32) {
@@ -248,6 +265,13 @@ impl Neon {
     /// Draws it around a logo filling `rect`; paint the logo over it. `time`
     /// is in seconds; hold it still and the colours stop.
     pub fn paint(&self, painter: &Painter, rect: Rect, time: f64) {
+        painter.extend(self.shapes(rect, time, 1.0));
+    }
+
+    /// The same, as shapes to place where they are wanted, `strength` of full
+    /// from 0 to 1 so it can fade in and out.
+    pub fn shapes(&self, rect: Rect, time: f64, strength: f32) -> Vec<egui::Shape> {
+        let mut shapes = Vec::new();
         let at = |p: Pos2| rect.min + p.to_vec2() * rect.size();
         let area = Rect::from_min_max(at(self.area.min), at(self.area.max));
         let turned = (time / ROUND as f64).fract() as f32 * std::f32::consts::TAU;
@@ -260,7 +284,7 @@ impl Neon {
         };
         let hue = |angle: f32| MAGENTA.lerp_to_gamma(ORANGE, orange(angle));
         // a fan of slices about the middle, so the colour goes by direction
-        let fan = |texture: &TextureHandle, color: &dyn Fn(f32) -> Color32| {
+        let mut fan = |texture: &TextureHandle, color: &dyn Fn(f32) -> Color32| {
             const SLICES: u32 = 72;
             let mut mesh = Mesh::with_texture(texture.id());
             let vertex = |pos: Pos2, color: Color32| {
@@ -280,13 +304,14 @@ impl Neon {
                 ]);
                 mesh.add_triangle(3 * i, 3 * i + 1, 3 * i + 2);
             }
-            painter.add(egui::Shape::mesh(mesh));
+            shapes.push(egui::Shape::mesh(mesh));
         };
         // part see-through, part added light
-        let see =
-            |c: Color32, alpha: u8| Color32::from_rgba_premultiplied(c.r(), c.g(), c.b(), alpha);
+        let see = |c: Color32, alpha: u8| {
+            Color32::from_rgba_premultiplied(c.r(), c.g(), c.b(), alpha).gamma_multiply(strength)
+        };
         // the sky is darkened round the logo first, so the colours read
-        fan(&self.layers[0], &|_| Color32::from_black_alpha(190));
+        fan(&self.layers[0], &|_| Color32::from_black_alpha(190).gamma_multiply(strength));
         fan(&self.layers[0], &|angle| see(hue(angle), 150));
         fan(&self.layers[2], &|_| see(VIOLET, 60));
         fan(&self.layers[1], &|angle| {
@@ -306,15 +331,16 @@ impl Neon {
             let angle = (spot - middle).angle();
             let shine = (1.0 - orange(angle)).powi(4);
             let white = hue(angle).lerp_to_gamma(Color32::WHITE, 0.6);
-            let light = white.gamma_multiply(shine).additive();
-            star(painter, spot, vec2(44.0, 1.6) * size, light);
-            star(painter, spot, vec2(7.0, 7.0) * size, light);
+            let light = white.gamma_multiply(shine * strength).additive();
+            shapes.push(star(spot, vec2(44.0, 1.6) * size, light));
+            shapes.push(star(spot, vec2(7.0, 7.0) * size, light));
         }
+        shapes
     }
 }
 
 /// A diamond of light, fading from its middle to its four points.
-fn star(painter: &Painter, at: Pos2, half: Vec2, color: Color32) {
+fn star(at: Pos2, half: Vec2, color: Color32) -> egui::Shape {
     let mut mesh = Mesh::default();
     mesh.colored_vertex(at, color);
     for way in [
@@ -328,7 +354,7 @@ fn star(painter: &Painter, at: Pos2, half: Vec2, color: Color32) {
     for i in 0..4 {
         mesh.add_triangle(0, 1 + i, 1 + (i + 1) % 4);
     }
-    painter.add(egui::Shape::mesh(mesh));
+    egui::Shape::mesh(mesh)
 }
 
 #[cfg(test)]
