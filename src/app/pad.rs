@@ -55,6 +55,14 @@ pub fn listening(focused: bool, game_running: bool) -> bool {
     focused && !game_running
 }
 
+/// A pad still held as the game closes, or as the window gets focus, must not
+/// move the launcher: input counts only this long after `listening` began.
+const SETTLE: f64 = 2.0;
+
+fn settled(listening_since: f64, now: f64) -> bool {
+    now - listening_since >= SETTLE
+}
+
 pub struct Pad {
     events: Option<mpsc::Receiver<Raw>>,
     mode: Mode,
@@ -64,6 +72,11 @@ pub struct Pad {
     dpad: [bool; 4],
     stick: (f32, f32),
     held: Option<(Nav, f64)>,
+    /// When `listening` last turned on; `None` while it is off.
+    since: Option<f64>,
+    /// The last button or stick push, and when it moved the launcher.
+    last_raw: String,
+    stamp: Option<(f64, String)>,
 }
 
 impl Pad {
@@ -82,6 +95,9 @@ impl Pad {
             dpad: [false; 4],
             stick: (0.0, 0.0),
             held: None,
+            since: None,
+            last_raw: String::new(),
+            stamp: None,
         }
     }
 
@@ -105,7 +121,21 @@ impl Pad {
     /// always read off the channel, and dropped unless `listening`.
     pub fn poll(&mut self, focused: bool, game_running: bool, now: f64) -> Vec<Nav> {
         let events: Vec<Raw> = self.events.iter().flat_map(|e| e.try_iter()).collect();
-        self.handle(&events, listening(focused, game_running), now)
+        let open = listening(focused, game_running);
+        let since = *self.since.get_or_insert(now);
+        if !open {
+            self.since = None;
+        }
+        let navs = self.handle(&events, open && settled(since, now), now);
+        if !navs.is_empty() {
+            self.stamp = Some((now, self.last_raw.clone()));
+        }
+        navs
+    }
+
+    /// What the pad pressed to move the launcher in the frame at `now`.
+    pub fn moved(&self, now: f64) -> Option<&str> {
+        self.stamp.as_ref().filter(|s| s.0 == now).map(|s| s.1.as_str())
     }
 
     fn handle(&mut self, events: &[Raw], listening: bool, now: f64) -> Vec<Nav> {
@@ -123,6 +153,7 @@ impl Pad {
                         self.dpad[i] = down;
                     }
                     if down {
+                        self.last_raw = format!("{button:?}");
                         self.mode = Mode::Pad;
                         navs.extend(button_nav(button));
                     }
@@ -134,6 +165,7 @@ impl Pad {
                         _ => {}
                     }
                     if is_stick(axis) && value.abs() >= DEADZONE {
+                        self.last_raw = format!("{axis:?} {value:.2}");
                         self.mode = Mode::Pad;
                     }
                 }
@@ -173,16 +205,15 @@ impl Pad {
             return Some(NAVS[i]);
         }
         let (x, y) = self.stick;
-        if x.abs().max(y.abs()) < DEADZONE {
-            return None;
+        // Left and right need the sideways push to clearly win, so a diagonal
+        // while moving up or down never steps a value. gilrs: up is positive.
+        if x.abs() >= DEADZONE && x.abs() > 2.0 * y.abs() {
+            Some(if x > 0.0 { Nav::Right } else { Nav::Left })
+        } else if y.abs() >= DEADZONE && y.abs() >= x.abs() {
+            Some(if y > 0.0 { Nav::Up } else { Nav::Down })
+        } else {
+            None
         }
-        // gilrs: up is positive
-        Some(match (x.abs() > y.abs(), x > 0.0, y > 0.0) {
-            (true, true, _) => Nav::Right,
-            (true, false, _) => Nav::Left,
-            (false, _, true) => Nav::Up,
-            (false, _, false) => Nav::Down,
-        })
     }
 }
 
@@ -255,6 +286,9 @@ mod tests {
             dpad: [false; 4],
             stick: (0.0, 0.0),
             held: None,
+            since: None,
+            last_raw: String::new(),
+            stamp: None,
         }
     }
 
@@ -332,5 +366,19 @@ mod tests {
         let mut quiet = self::pad();
         quiet.handle(&events, false, 0.0);
         assert_eq!(quiet.mode(), Mode::Keyboard);
+    }
+
+    #[test]
+    fn settle_gate_and_diagonals() {
+        assert!(!settled(10.0, 11.9));
+        assert!(settled(10.0, 12.0));
+        let mut pad = pad();
+        // a diagonal that is not clearly sideways is not a step
+        pad.stick = (0.9, 0.6);
+        assert_eq!(pad.dir(), None);
+        pad.stick = (0.9, 0.3);
+        assert_eq!(pad.dir(), Some(Nav::Right));
+        pad.stick = (0.6, 0.9);
+        assert_eq!(pad.dir(), Some(Nav::Up));
     }
 }

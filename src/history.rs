@@ -306,6 +306,20 @@ fn local(at: u64) -> libc::tm {
     }
 }
 
+/// "2026-12-21 01:34:05", in local time.
+pub fn stamp_local(at: u64) -> String {
+    let tm = local(at);
+    format!(
+        "{}-{:02}-{:02} {:02}:{:02}:{:02}",
+        tm.tm_year + 1900,
+        tm.tm_mon + 1,
+        tm.tm_mday,
+        tm.tm_hour,
+        tm.tm_min,
+        tm.tm_sec
+    )
+}
+
 pub fn same_day(a: u64, b: u64) -> bool {
     let (a, b) = (local(a), local(b));
     (a.tm_year, a.tm_yday) == (b.tm_year, b.tm_yday)

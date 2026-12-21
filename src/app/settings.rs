@@ -976,10 +976,25 @@ impl App {
         }
     }
 
+    #[track_caller]
     pub(super) fn write_setting(&mut self, key: &str, value: &str) {
+        let site = std::panic::Location::caller();
         let Some(path) = self.settings.path.clone() else {
             return;
         };
+        if self.game_running() {
+            self.log_change(&format!("Blocked (game running) settings.ini {key}"), "-", value, site);
+            self.message = super::GAME_RUNNING.to_owned();
+            return;
+        }
+        let old = self
+            .settings
+            .doc
+            .items
+            .iter()
+            .find(|item| item.key == key)
+            .map_or_else(String::new, |item| item.value.clone());
+        self.log_change(&format!("settings.ini {key}"), &old, value, site);
         match ini::write(&path, key, value) {
             Ok(()) => self.message = "Saved.".to_owned(),
             Err(error) => self.message = format!("Not saved: {error:#}"),

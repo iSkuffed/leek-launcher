@@ -401,6 +401,7 @@ impl App {
 
     /// Makes `edit` in the file as it is now, and writes it if that changed.
     /// The row shows the result, so only a failure has a message.
+    #[track_caller]
     fn edit_controls(&mut self, edit: &Edit<'_>) {
         self.read_controls();
         if self.controls.problem.is_some() {
@@ -410,6 +411,7 @@ impl App {
         if new == self.controls.bytes {
             return;
         }
+        self.log_file_change("controls file", &self.controls.bytes, &new);
         match ini::save(&self.controls.path, &new) {
             Ok(()) => self.message.clear(),
             Err(error) => self.message = format!("Not saved: {error:#}"),
@@ -467,6 +469,7 @@ impl App {
     }
 
     /// Makes `edit` in Vodka's file as it is now, and writes it if that changed.
+    #[track_caller]
     fn edit_vodka(&mut self, edit: impl FnOnce(&[u8]) -> Vec<u8>) {
         self.read_controls();
         if self.controls.problem.is_some() {
@@ -476,6 +479,7 @@ impl App {
         if new == self.controls.bytes {
             return;
         }
+        self.log_file_change("controls file", &self.controls.bytes, &new);
         match ini::save(&self.controls.path, &new) {
             Ok(()) => self.message.clear(),
             Err(error) => self.message = format!("Not saved: {error:#}"),

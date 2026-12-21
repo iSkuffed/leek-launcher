@@ -313,6 +313,19 @@ pub(crate) fn runs(cmdline: &[u8], exe: &[u8]) -> bool {
 }
 
 #[cfg(test)]
+mod running_tests {
+    use super::runs;
+
+    #[test]
+    fn the_game_is_found_by_its_exe_name_under_wine() {
+        let wine = b"Z:\\home\\u\\Games\\game\\game_scarlett_master.exe\0-windowed\0";
+        assert!(runs(wine, b"game_scarlett_master.exe"));
+        assert!(runs(b"/usr/bin/wine\0/g/Game_Scarlett_Master.EXE\0", b"game_scarlett_master.exe"));
+        assert!(!runs(b"vim\0game_scarlett_master.exe.txt\0", b"game_scarlett_master.exe"));
+    }
+}
+
+#[cfg(test)]
 mod windows_tests {
     use super::*;
 

@@ -184,6 +184,19 @@ impl Runtime {
         }
     }
 
+    /// Whether the game is up, by this runtime's launcher process or by the
+    /// game's own executable name (`game_exe`), whoever started it.
+    pub fn game_up(self, game_exe: Option<&Path>) -> bool {
+        let main: &[u8] = match self {
+            Self::Larp => b"larp.exe",
+            Self::Vodka => b"vodka.exe",
+        };
+        let exe = game_exe.and_then(Path::file_name).map(|n| n.as_encoded_bytes());
+        crate::host::any_process(|line| {
+            larp::runs(line, main) || exe.is_some_and(|exe| larp::runs(line, exe))
+        })
+    }
+
     /// What `play` would run, without running it.
     pub fn plan<'a>(
         self,

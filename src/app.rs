@@ -236,6 +236,12 @@ pub struct App {
     by_keys: bool,
     chrome: chrome::Chrome,
     pad: Pad,
+    /// The stepped row the pad has unlocked for editing: (page, tab, row).
+    editing: Option<(Page, usize, usize)>,
+    /// The key pressed in this frame, before anything consumed it, for the log.
+    typed: Option<String>,
+    /// The config as last saved, to log what changed and why.
+    saved: serde_json::Value,
     job: Option<Job>,
     dialog_open: bool,
     sender: mpsc::Sender<Done>,
@@ -349,12 +355,16 @@ impl App {
             by_keys: false,
             chrome: chrome::Chrome::default(),
             pad: Pad::new(&cc.egui_ctx, options.prompts),
+            editing: None,
+            typed: None,
+            saved: serde_json::Value::Null,
             job: None,
             dialog_open: false,
             sender,
             receiver,
             message,
         };
+        app.saved = serde_json::to_value(&app.config).unwrap_or_default();
         // adopting may have just named the folder
         if cfg!(windows) {
             app.follow_folder();
@@ -414,12 +424,88 @@ impl App {
             .unwrap_or_else(|| runtime.data_home(dir, &self.linux_env));
     }
 
+    #[track_caller]
     fn save_config(&mut self) {
+        let site = std::panic::Location::caller();
+        if self.game_running() {
+            let now = serde_json::to_value(&self.config).unwrap_or_default();
+            let mut changes = Vec::new();
+            diff("", &self.saved, &now, &mut changes);
+            changes.retain(|(name, ..)| guarded(name));
+            if !changes.is_empty() {
+                for (name, old, new) in changes {
+                    self.log_change(&format!("Blocked (game running) {name}"), &old, &new, site);
+                }
+                if let Ok(config) = serde_json::from_value(self.saved.clone()) {
+                    self.config = config;
+                }
+                self.message = GAME_RUNNING.to_owned();
+                return;
+            }
+        }
         if cfg!(windows) {
             self.follow_folder();
         }
         if let Err(error) = config::save(&self.paths.config, &self.config) {
             self.message = format!("Not saved: {error:#}");
+        }
+        let now = serde_json::to_value(&self.config).unwrap_or_default();
+        let mut changes = Vec::new();
+        diff("", &self.saved, &now, &mut changes);
+        for (name, old, new) in changes {
+            self.log_change(&name, &old, &new, site);
+        }
+        self.saved = now;
+    }
+
+    /// What caused this frame's change: the last input event, or a warning
+    /// that nothing did, with the place in the code that saved.
+    fn cause(&self, site: &std::panic::Location) -> String {
+        let now = self.ctx.input(|i| i.time);
+        if let Some(what) = self.pad.moved(now) {
+            return format!("Gamepad ({what})");
+        }
+        self.ctx.input(|i| {
+            let key = self.typed.clone();
+            if let Some(key) = key {
+                format!("Keyboard ({key})")
+            } else if i.pointer.any_down() || i.pointer.any_released() {
+                "Mouse".to_owned()
+            } else {
+                format!("!! No Input (code path: {}:{})", site.file(), site.line())
+            }
+        })
+    }
+
+    /// The lines of a rewritten file that went away, and those that came.
+    #[track_caller]
+    fn log_file_change(&self, name: &str, old: &[u8], new: &[u8]) {
+        let (old, new) = (String::from_utf8_lossy(old), String::from_utf8_lossy(new));
+        let (a, b): (Vec<_>, Vec<_>) = (old.lines().collect(), new.lines().collect());
+        let gone: Vec<_> = a.iter().filter(|l| !b.contains(l)).copied().collect();
+        let came: Vec<_> = b.iter().filter(|l| !a.contains(l)).copied().collect();
+        self.log_change(name, &gone.join("; "), &came.join("; "), std::panic::Location::caller());
+    }
+
+    /// The name of the selected row, for the log.
+    fn page_row_name(&self) -> String {
+        self.rows().get(self.selected).map_or_else(String::new, |row| row.label.clone())
+    }
+
+    /// One line in `settings-changes.log` (and on stderr) for a changed value.
+    fn log_change(&self, name: &str, old: &str, new: &str, site: &std::panic::Location) {
+        let tab = self.tab_names().get(self.tab).cloned().unwrap_or_default();
+        let line = format!(
+            "{} | {name} | {old} -> {new} | page {:?}, tab {tab:?} | {}",
+            launcher::history::stamp_local(launcher::history::now()),
+            self.page,
+            self.cause(site)
+        );
+        eprintln!("setting changed: {line}");
+        let log = self.paths.config.join("settings-changes.log");
+        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(log) {
+            use std::io::Write;
+            let _ = writeln!(file, "{line}");
         }
     }
 
@@ -511,6 +597,9 @@ impl App {
         {
             rows.iter_mut().for_each(options::reword_for_vodka);
         }
+        if self.game_running() {
+            rows = rows.into_iter().map(locked_row).collect();
+        }
         rows
     }
 
@@ -526,7 +615,14 @@ impl App {
             .collect()
     }
 
+    #[track_caller]
     fn apply(&mut self, action: &Action, event: Event) {
+        if blocks(self.game_running(), action) {
+            self.message = GAME_RUNNING.to_owned();
+            let name = format!("Blocked (game running) {}", self.page_row_name());
+            self.log_change(&name, "-", "-", std::panic::Location::caller());
+            return;
+        }
         match action {
             Action::Setting(key) => self.change_setting(key, event),
             Action::VodkaResolution => self.change_vodka_resolution(event),
@@ -647,6 +743,9 @@ impl App {
     /// What keyboard and pad share: the same action does the same thing.
     fn navigate(&mut self, nav: Nav) {
         self.by_keys = true;
+        if self.pad_lock(nav) {
+            return;
+        }
         // only a second Enter on the same greyed row goes ahead
         if nav != Nav::Select {
             self.armed = None;
@@ -680,6 +779,39 @@ impl App {
                 self.in_rows(nav)
             }
             _ => {}
+        }
+    }
+
+    /// The pad edit lock. A stepped row (slider or pick) ignores Left and Right
+    /// until A unlocks it; B, any other move, or losing focus locks it again.
+    /// Returns whether the press is used up here. The keyboard is not locked.
+    fn pad_lock(&mut self, nav: Nav) -> bool {
+        let key = (self.page, self.tab, self.selected);
+        if self.pad.mode() != Mode::Pad || self.side.is_some() || self.page == Page::Play {
+            self.editing = None;
+            return false;
+        }
+        let rows = self.rows();
+        let control = rows.get(self.selected).map(|row| &row.control);
+        // every row that changes a setting, not only sliders and picks
+        let stepped = rows.get(self.selected).is_some_and(|row| locked(&row.action));
+        let open = stepped && self.editing == Some(key);
+        match nav {
+            Nav::Left | Nav::Right if stepped && !open => !focus::leaves_page(nav, control),
+            Nav::Reset if stepped && !open => true,
+            Nav::Select if stepped && !open => {
+                self.editing = Some(key);
+                true
+            }
+            Nav::Back if open => {
+                self.editing = None;
+                true
+            }
+            Nav::Left | Nav::Right | Nav::Select | Nav::Reset => false,
+            _ => {
+                self.editing = None;
+                false
+            }
         }
     }
 
@@ -762,6 +894,9 @@ impl App {
 
     /// Keyboard and pad input for this frame.
     fn input(&mut self, ctx: &egui::Context) {
+        if !ctx.input(|i| i.focused) {
+            self.editing = None;
+        }
         if self.disclosure.is_some() {
             // only its own buttons; the page behind is not reached
             return self.disclosure_input(ctx);
@@ -975,6 +1110,7 @@ impl App {
             .then(|| self.rows().into_iter().nth(self.selected))
             .flatten();
         let can_reset = row.as_ref().is_some_and(|row| row.can_reset);
+        let stepped = row.as_ref().is_some_and(|row| locked(&row.action));
         // a binding row, and whether it takes another key
         let binding = match row.map(|row| row.control) {
             Some(Control::Keys { add, .. }) => Some(add),
@@ -1008,15 +1144,15 @@ impl App {
                 hint(ui, Prompt::Back, "SIDEBAR");
                 hint(ui, Prompt::Tabs, "TAB");
             } else {
-                hint(
-                    ui,
-                    Prompt::Select,
-                    if binding.is_some() {
-                        "CHANGE"
-                    } else {
-                        "SELECT"
-                    },
-                );
+                let key = (self.page, self.tab, self.selected);
+                let (stepped, open) = (stepped, self.editing == Some(key));
+                let select = match (binding.is_some(), stepped, open) {
+                    (true, _, _) => "CHANGE",
+                    (_, true, false) if mode == Mode::Pad => "PRESS TO CHANGE",
+                    (_, true, true) if mode == Mode::Pad => "CHANGING",
+                    _ => "SELECT",
+                };
+                hint(ui, Prompt::Select, select);
                 hint(ui, Prompt::Back, "SIDEBAR");
                 if self.tab_names().len() > 1 {
                     hint(ui, Prompt::Tabs, "TAB");
@@ -1510,6 +1646,15 @@ impl App {
         if selected && self.scroll_to_selected {
             response.scroll_to_me(None);
         }
+        if selected && self.editing == Some((self.page, self.tab, n)) {
+            // unlocked for editing: the theme's pink around the selected row
+            ui.painter().rect_stroke(
+                response.rect,
+                0.0,
+                egui::Stroke::new(3.0_f32, style::PINK),
+                egui::StrokeKind::Inside,
+            );
+        }
         if response.clicked() || response.dragged() {
             self.selected = n;
             self.armed = None;
@@ -1558,6 +1703,11 @@ impl eframe::App for App {
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        self.typed = raw_input.events.iter().find_map(|e| match e {
+            egui::Event::Key { key, pressed: true, .. } => Some(format!("{key:?}")),
+            egui::Event::Text(_) => Some("text".to_owned()),
+            _ => None,
+        });
         chrome::release_after_grab(ctx, raw_input);
         self.capture_input(raw_input);
     }
@@ -1655,5 +1805,102 @@ impl eframe::App for App {
             wait = wait.min(30);
         }
         ctx.request_repaint_after(Duration::from_millis(wait));
+    }
+}
+
+const GAME_RUNNING: &str = "Locked: the game is running. Settings can be changed after it closes.";
+
+/// What the game reads at start, so it must not change while the game runs.
+fn locked(action: &Action) -> bool {
+    use install::Row::{Build, Channel, GameExe, InstallDir, RuntimeDir, ViseSwitch};
+    match action {
+        Action::Setting(_)
+        | Action::VodkaResolution
+        | Action::Launch(_)
+        | Action::Custom
+        | Action::Var(_)
+        | Action::GameMode
+        | Action::CrashLog => true,
+        Action::Install(row) => {
+            matches!(row, RuntimeDir | Build | GameExe | Channel | InstallDir | ViseSwitch)
+        }
+        _ => false,
+    }
+}
+
+/// Whether an input on `action` is thrown out.
+fn blocks(game_running: bool, action: &Action) -> bool {
+    game_running && locked(action)
+}
+
+/// The config values `locked` actions write.
+fn guarded(name: &str) -> bool {
+    name == "runtime" || name == "game_exe" || name.starts_with("runtimes.")
+}
+
+/// A locked row shows its value dimmed, with the reason.
+fn locked_row(mut row: MenuRow) -> MenuRow {
+    if !locked(&row.action) {
+        return row;
+    }
+    let value = match &row.control {
+        Control::Slider { text, .. } | Control::Pick(text) | Control::Info(text) => text.clone(),
+        Control::Button { value, .. } => value.clone(),
+        Control::Greyed { .. } | Control::Keys { .. } => return row,
+    };
+    row.control = Control::Greyed {
+        value,
+        action: "Locked".to_owned(),
+        why: GAME_RUNNING.to_owned(),
+    };
+    row.warning = Some(GAME_RUNNING.to_owned());
+    row
+}
+
+/// Appends `(name, old, new)` for every value that differs.
+fn diff(
+    path: &str,
+    old: &serde_json::Value,
+    new: &serde_json::Value,
+    out: &mut Vec<(String, String, String)>,
+) {
+    use serde_json::Value::{Null, Object};
+    if let (Object(a), Object(b)) = (old, new) {
+        let keys: std::collections::BTreeSet<_> = a.keys().chain(b.keys()).collect();
+        for key in keys {
+            let name = if path.is_empty() { key.clone() } else { format!("{path}.{key}") };
+            diff(&name, a.get(key).unwrap_or(&Null), b.get(key).unwrap_or(&Null), out);
+        }
+    } else if old != new {
+        out.push((path.to_owned(), old.to_string(), new.to_string()));
+    }
+}
+
+#[cfg(test)]
+mod change_log_tests {
+    use super::{Action, blocks, diff, guarded};
+
+    #[test]
+    fn a_running_game_blocks_settings_but_not_everything() {
+        assert!(blocks(true, &Action::Setting("gamma".into())));
+        assert!(blocks(true, &Action::Launch(0)));
+        assert!(blocks(true, &Action::Install(super::install::Row::Channel)));
+        assert!(!blocks(false, &Action::Launch(0)));
+        assert!(!blocks(true, &Action::Install(super::install::Row::PlayLogo)));
+        assert!(guarded("runtimes.larp.launch.LARP_REFLEX") && !guarded("play_logo"));
+    }
+    use serde_json::json;
+
+    #[test]
+    fn a_change_becomes_one_line_per_field() {
+        let old = json!({"runtime": "larp", "runtimes": {"larp": {"gamemode": true, "dir": "a"}}});
+        let new = json!({"runtime": "larp", "runtimes": {"larp": {"gamemode": false, "dir": "a", "extra": 1}}});
+        let mut out = Vec::new();
+        diff("", &old, &new, &mut out);
+        let text: Vec<_> = out.iter().map(|(n, o, v)| format!("{n}: {o} -> {v}")).collect();
+        assert_eq!(
+            text,
+            ["runtimes.larp.extra: null -> 1", "runtimes.larp.gamemode: true -> false"]
+        );
     }
 }

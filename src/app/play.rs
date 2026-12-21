@@ -49,7 +49,10 @@ impl App {
         play.looked = Some(Instant::now());
         let game_log = self.game_log();
         let play = &mut self.play;
-        play.seen = self.config.runtime.running();
+        play.seen = self
+            .config
+            .runtime
+            .game_up(self.config.game_exe.as_deref());
         if let Some((task, child)) = &mut play.child
             && let Ok(Some(status)) = child.try_wait()
         {
