@@ -12,10 +12,19 @@ Not affiliated with Rockstar, Take-Two or any runtime project.
 **[Website and screenshots](https://iskuffed.github.io/leek-launcher/)** ·
 **[Download](https://github.com/iSkuffed/leek-launcher/releases)**
 
+> **Vodka has been discontinued.** Its developer, SKUZA, announced on December 24,
+> 2026 that they are no longer developing, maintaining or distributing it, two days
+> after GitHub blocked its repository over a DMCA notice from Take-Two. Leek Launcher
+> still supports Vodka: if you already have it, choose its folder on the Install page.
+> New download pages that use the Vodka name are not from SKUZA.
+>
+> GitHub has blocked `larpcity/larp` too, so the launcher cannot download either
+> runtime at the moment. Folders you already have can still be used.
+
 | Platform | Download | Status |
 |---|---|---|
 | Linux | AppImage or Flatpak from the [latest release](https://github.com/iSkuffed/leek-launcher/releases/latest) | Stable |
-| Windows, 64-bit | `leek-launcher-0.9.0-windows-x86_64-setup.exe` from the [Windows beta release](https://github.com/iSkuffed/leek-launcher/releases/tag/v0.9.0-windows-beta) | **Beta**: it installs and opens, but needs testers. Please [report problems](https://github.com/iSkuffed/leek-launcher/issues). |
+| Windows, 64-bit | `leek-launcher-0.9.1-windows-x86_64-setup.exe` from the [Windows beta release](https://github.com/iSkuffed/leek-launcher/releases/tag/v0.9.1-windows-beta) | **Beta: needs testers.** It installs and opens, but few people have tried it. If you have Windows, please install it and [report what breaks](https://github.com/iSkuffed/leek-launcher/issues). |
 
 ## Questions
 
@@ -24,8 +33,9 @@ Leek Launcher is for the community runtimes that run the console build on PC
 (LARP and Vodka), using a copy of the game you own.
 
 **Which runtimes does it support?** LARP (LarpCity) and Vodka (Linux).
-Both can be installed and updated from
-inside the launcher, and you pick the one to use in the sidebar.
+You pick the one to use in the sidebar. Vodka has been discontinued by its
+developer but still works with the launcher. GitHub has blocked both
+repositories, so for now you need a folder you already have.
 
 **Does it work on Linux?** Yes. It is an AppImage or a Flatpak. You also need
 Proton and `umu-launcher`, which runs Proton outside Steam.
@@ -59,7 +69,8 @@ credited to each and kept apart, since each scores differently.
 ## What it does
 
 - **Install**: uses a LARP folder you already have, or downloads a release from
-  `larpcity/larp` (latest or pre-release), checked against GitHub's SHA-256.
+  `larpcity/larp` (latest or pre-release), checked against GitHub's SHA-256, when
+  GitHub offers it (it is blocked at the moment, see above).
   Runs LARP's first-time setup. Installs, updates and switches off
   [VISE](https://github.com/letilav0/VISE).
 - **Game Settings**: built from LARP's own `settings.ini`, comments and all. A
@@ -89,7 +100,7 @@ credited to each and kept apart, since each scores differently.
   saved. The track downloads in the background and is kept for offline use.
 
 **Vodka** (Linux) can be picked in the sidebar instead: the
-launcher downloads `skuza-oss/vodka` and keeps its saves, settings and Proton
+launcher uses the Vodka folder you choose and keeps its saves, settings and Proton
 prefix in `~/.local/share/leek-launcher/vodka-data/`, so a Vodka set up by hand
 is not written to. It has no VISE or Controls page yet.
 

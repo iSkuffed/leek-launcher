@@ -17,6 +17,10 @@ use std::{
 };
 
 pub const REPO: &str = "skuza-oss/vodka";
+/// Vodka's end, for the Play and Install pages.
+pub const DISCONTINUED: &str = "Vodka Has Been Discontinued";
+pub const DISCONTINUED_WHY: &str = "Its developer, SKUZA, announced on December 24, 2026 that they are no longer developing, maintaining or distributing it. GitHub had blocked its repository two days earlier, after a copyright (DMCA) notice from Take-Two. Its website and its GTA HUB page are gone too.";
+pub const DISCONTINUED_HERE: &str = "Leek Launcher still supports Vodka, and nothing was removed. If you already have it, choose its folder on the Install page and play as before. The launcher cannot download it any more. Be careful with new download pages that use the Vodka name: they are not from SKUZA.";
 const PACKAGE: &str = "vodka-linux-x86_64.tar.gz";
 
 /// Launch options that Vodka does not read.
@@ -180,8 +184,14 @@ pub fn plan<'a>(dir: &Path, game_exe: &'a Path, entry: &Entry, data: Option<&Pat
         Some("series-x") => Some("series-x"),
         _ => None,
     };
+    if console.is_some() || entry.skip_intro {
+        args.push(Path::new("--"));
+    }
     if let Some(console) = console {
-        args.extend(["--", "--console", console].map(Path::new));
+        args.extend(["--console", console].map(Path::new));
+    }
+    if entry.skip_intro {
+        args.extend(["--", "-skipToIIS"].map(Path::new));
     }
     Plan {
         script: dir.join("linux/run.sh"),
@@ -222,6 +232,36 @@ pub fn running() -> bool {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn intro_skip_is_a_title_argument_after_runtime_options() {
+        let dir = Path::new("/vodka");
+        let game = Path::new("/game.exe");
+        let mut entry = Entry::default();
+        assert_eq!(plan(dir, game, &entry, None).args, [game]);
+
+        entry.skip_intro = true;
+        assert_eq!(
+            plan(dir, game, &entry, None).args,
+            ["/game.exe", "--", "--", "-skipToIIS"].map(Path::new)
+        );
+
+        entry
+            .custom
+            .insert("VODKA_CONSOLE".into(), "series-s".into());
+        assert_eq!(
+            plan(dir, game, &entry, None).args,
+            [
+                "/game.exe",
+                "--",
+                "--console",
+                "series-s",
+                "--",
+                "-skipToIIS"
+            ]
+            .map(Path::new)
+        );
+    }
 
     #[test]
     fn everything_vodka_writes_is_in_the_launchers_folder() {

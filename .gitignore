@@ -2,3 +2,6 @@
 /scratch/
 /dist/
 /.cargo/
+# private planning docs: the owner's eyes only; a public copy would go to site/, never to a release
+/docs/windows-features.html
+/docs/roadmap*

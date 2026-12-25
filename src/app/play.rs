@@ -5,7 +5,10 @@ use crate::style;
 use eframe::egui::{self, Color32, Frame, Margin, RichText, vec2};
 use launcher::{
     game, history,
-    runtime::{Runtime, larp::{env, vise}},
+    runtime::{
+        Runtime,
+        larp::{env, vise},
+    },
 };
 use std::{
     path::{Path, PathBuf},
@@ -49,10 +52,7 @@ impl App {
         play.looked = Some(Instant::now());
         let game_log = self.game_log();
         let play = &mut self.play;
-        play.seen = self
-            .config
-            .runtime
-            .game_up(self.config.game_exe.as_deref());
+        play.seen = self.config.runtime.game_up(self.config.game_exe.as_deref());
         if let Some((task, child)) = &mut play.child
             && let Ok(Some(status)) = child.try_wait()
         {
@@ -113,7 +113,7 @@ impl App {
     fn no_runtime(&self) -> &'static str {
         match self.config.runtime {
             Runtime::Larp => "Choose or download LARP first.",
-            Runtime::Vodka => "Choose or download Vodka first.",
+            Runtime::Vodka => "Choose your Vodka folder first.",
         }
     }
 
@@ -197,7 +197,8 @@ impl App {
             &entry.launch,
             &self.linux_env,
             &self.data_home,
-                    self.config.runtime)
+            self.config.runtime,
+        )
         .and_then(|(path, _)| {
             Some(
                 PathBuf::from(path)
@@ -354,12 +355,14 @@ impl App {
             self.community.as_ref().map_or(0, |c| c.min_runs),
             advice.detail
         );
-        ui.label(RichText::new("Recommended For Your PC").size(13.0).color(style::DIM))
-            .on_hover_text(&why);
-        ui.add(
-            egui::Label::new(RichText::new(&advice.line).size(12.5).color(style::DIM)).wrap(),
+        ui.label(
+            RichText::new("Recommended For Your PC")
+                .size(13.0)
+                .color(style::DIM),
         )
-        .on_hover_text(why);
+        .on_hover_text(&why);
+        ui.add(egui::Label::new(RichText::new(&advice.line).size(12.5).color(style::DIM)).wrap())
+            .on_hover_text(why);
     }
 
     /// PortWatch VI's latest stories, where the run's details used to be.
@@ -372,7 +375,10 @@ impl App {
                         if n > 0 {
                             ui.add_space(10.0);
                         }
-                        ui.add(egui::Label::new(RichText::new(&story.title).font(style::head(21.0))).wrap());
+                        ui.add(
+                            egui::Label::new(RichText::new(&story.title).font(style::head(21.0)))
+                                .wrap(),
+                        );
                         ui.label(
                             RichText::new(format!("{}, {}", story.date, story.tag))
                                 .size(12.5)
@@ -382,7 +388,9 @@ impl App {
                         ui.horizontal_wrapped(|ui| {
                             for (name, link) in &story.sources {
                                 if ui
-                                    .button(RichText::new(name.to_uppercase()).font(style::head(16.0)))
+                                    .button(
+                                        RichText::new(name.to_uppercase()).font(style::head(16.0)),
+                                    )
                                     .on_hover_text(format!("Opens {link} in your browser"))
                                     .clicked()
                                 {
@@ -423,44 +431,69 @@ impl App {
         let mut retry = false;
         let mut open = None;
         let title = format!("{} NEWS", self.config.runtime.name().to_uppercase());
-        boxed(ui, &title, |ui| match self.install.newest() {
-            Err(why) => {
-                let name = self.config.runtime.name();
-                ui.label(RichText::new(format!("{name} releases: {why}")).color(style::DIM));
-                retry = self.install.failed() && ui.button("Try Again").clicked();
-            }
-            Ok(release) => {
-                let kind = if release.prerelease {
-                    "Pre-Release"
-                } else {
-                    "Release"
-                };
-                let date = release.published.get(..10).unwrap_or_default();
-                ui.label(
-                    RichText::new(format!("{} {}", self.config.runtime.name(), release.tag))
-                        .font(style::head(22.0)),
+        boxed(ui, &title, |ui| {
+            if self.config.runtime == Runtime::Vodka {
+                use launcher::runtime::vodka;
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(vodka::DISCONTINUED)
+                            .font(style::head(22.0))
+                            .color(style::WARN),
+                    )
+                    .wrap(),
                 );
-                ui.label(
-                    RichText::new(format!("{kind}, {date}"))
-                        .size(13.0)
-                        .color(style::DIM),
-                );
-                ui.add_space(4.0);
-                if !release.page.is_empty()
-                    && ui
-                        .button(RichText::new("OPEN ON GITHUB").font(style::head(20.0)))
-                        .clicked()
-                {
-                    open = Some(release.page.clone());
+                for text in [vodka::DISCONTINUED_WHY, vodka::DISCONTINUED_HERE] {
+                    ui.add_space(4.0);
+                    ui.add(egui::Label::new(RichText::new(text).size(14.0)).wrap());
                 }
-                ui.add_space(6.0);
-                egui::ScrollArea::vertical()
-                    .id_salt("news")
-                    .max_height(240.0)
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        notes::show(ui, &release.notes, &release.page);
-                    });
+                if self.install.blocked() {
+                    return;
+                }
+                ui.add_space(10.0);
+            }
+            match self.install.newest() {
+                Err(_) if self.install.blocked() => {
+                    let why = blocked_on_github(self.config.runtime.name());
+                    ui.add(egui::Label::new(RichText::new(why).size(14.0)).wrap());
+                }
+                Err(why) => {
+                    let name = self.config.runtime.name();
+                    ui.label(RichText::new(format!("{name} releases: {why}")).color(style::DIM));
+                    retry = self.install.failed() && ui.button("Try Again").clicked();
+                }
+                Ok(release) => {
+                    let kind = if release.prerelease {
+                        "Pre-Release"
+                    } else {
+                        "Release"
+                    };
+                    let date = release.published.get(..10).unwrap_or_default();
+                    ui.label(
+                        RichText::new(format!("{} {}", self.config.runtime.name(), release.tag))
+                            .font(style::head(22.0)),
+                    );
+                    ui.label(
+                        RichText::new(format!("{kind}, {date}"))
+                            .size(13.0)
+                            .color(style::DIM),
+                    );
+                    ui.add_space(4.0);
+                    if !release.page.is_empty()
+                        && ui
+                            .button(RichText::new("OPEN ON GITHUB").font(style::head(20.0)))
+                            .clicked()
+                    {
+                        open = Some(release.page.clone());
+                    }
+                    ui.add_space(6.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt("news")
+                        .max_height(240.0)
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            notes::show(ui, &release.notes, &release.page);
+                        });
+                }
             }
         });
         if retry {
@@ -472,6 +505,13 @@ impl App {
             self.message = format!("Could not open the page: {error}");
         }
     }
+}
+
+/// Why a runtime cannot be downloaded, when GitHub refuses its repository.
+pub(super) fn blocked_on_github(name: &str) -> String {
+    format!(
+        "GitHub has blocked the {name} repository after a copyright (DMCA) notice, so the launcher cannot download {name} or show its release notes. If you already have {name}, choose its folder on the Install page and play as before."
+    )
 }
 
 /// The dark box of the Play page, with its title and pink rule.

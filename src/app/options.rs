@@ -1,4 +1,4 @@
-//! Launch Options: environment variables set on the game's process. They are
+//! Launch Options: arguments and environment variables for the game. They are
 //! kept in the launcher's config and passed to the game.
 
 use super::{Action, App, MenuRow, chrome};
@@ -7,9 +7,9 @@ use eframe::egui::{self, Color32, Frame, Key, Margin, RichText, TextEdit, vec2};
 use launcher::{
     game,
     runtime::{
-        Runtime, vodka,
-        Vars,
+        Runtime, Vars,
         larp::env::{self, LAUNCH_OPTIONS, LaunchOption},
+        vodka,
     },
 };
 
@@ -230,7 +230,8 @@ impl App {
             &entry.launch,
             &self.linux_env,
             &self.data_home,
-                    self.config.runtime)
+            self.config.runtime,
+        )
         .map(|(value, _)| value.to_ascii_lowercase());
         match selected.as_deref() {
             Some("amd") => true,
@@ -264,7 +265,8 @@ impl App {
             &entry.launch,
             &self.linux_env,
             &self.data_home,
-                    self.config.runtime)
+            self.config.runtime,
+        )
         .map(|(value, _)| value.to_ascii_lowercase());
         match selected.as_deref() {
             Some("nvidia") => true,
@@ -282,12 +284,25 @@ impl App {
 
     fn option_value(&self, var: &str) -> Option<String> {
         let entry = self.config.entry();
-        env::effective(var, &entry.launch, &self.linux_env, &self.data_home, self.config.runtime).map(|(value, _)| value)
+        env::effective(
+            var,
+            &entry.launch,
+            &self.linux_env,
+            &self.data_home,
+            self.config.runtime,
+        )
+        .map(|(value, _)| value)
     }
 
     /// What the game gets when the launcher leaves the variable alone.
     fn without_launcher(&self, var: &str) -> Option<(String, env::Source)> {
-        env::effective(var, &Vars::new(), &self.linux_env, &self.data_home, self.config.runtime)
+        env::effective(
+            var,
+            &Vars::new(),
+            &self.linux_env,
+            &self.data_home,
+            self.config.runtime,
+        )
     }
 
     /// The value LL sets for `var`, if it does: a launch option or a custom one.
@@ -490,6 +505,17 @@ impl App {
             Runtime::Larp => vec![gamemode, crash],
             Runtime::Vodka => vec![gamemode],
         };
+        if self.config.runtime == Runtime::Vodka {
+            let mut intro = toggle(
+                Action::IntroMovies,
+                "Startup Movies",
+                entry.skip_intro,
+                "Plays the Rockstar intro on startup. Turn this off to go straight to the game's menu.",
+                "On by default. Applies on next launch.".to_owned(),
+            );
+            intro.group = Some("Launch Setup".to_owned());
+            rows.push(intro);
+        }
         let hidden = self.option_value("LARP_FRAME_GENERATION");
         let upscaler = self.option_value("LARP_UPSCALER");
         rows.extend(
@@ -499,7 +525,8 @@ impl App {
                 .filter(|(_, o)| {
                     !is_hidden(o.env, hidden.as_deref(), upscaler.as_deref())
                         && !(cfg!(windows) && env::linux_only(o.env))
-                        && !(self.config.runtime == Runtime::Vodka && vodka::UNUSED.contains(&o.env))
+                        && !(self.config.runtime == Runtime::Vodka
+                            && vodka::UNUSED.contains(&o.env))
                         && !(amd_only_option(o.env) && !self.amd_selected())
                         && !(nvidia_only_option(o.env) && !self.nvidia_selected())
                         && (!self.settings.has_env(o.env) || o.env == "LARP_PRELOAD_THREADS")
@@ -892,9 +919,15 @@ pub(super) fn reword_for_vodka(row: &mut MenuRow) {
         Control::Button { value, .. } | Control::Greyed { value, .. } => Some(value),
         Control::Keys { .. } => None,
     };
-    for text in [Some(&mut row.label), Some(&mut row.about), Some(&mut row.footnote), value, row.warning.as_mut()]
-        .into_iter()
-        .flatten()
+    for text in [
+        Some(&mut row.label),
+        Some(&mut row.about),
+        Some(&mut row.footnote),
+        value,
+        row.warning.as_mut(),
+    ]
+    .into_iter()
+    .flatten()
     {
         // "Runtime" is where LARP's script would have named a value
         *text = if text == "Runtime" {

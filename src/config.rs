@@ -67,6 +67,9 @@ pub struct Entry {
     pub launch: Vars,
     /// Any other environment variables for the game: the player's own.
     pub custom: Vars,
+    /// Pass the title's intro skip argument when running with Vodka.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub skip_intro: bool,
     /// Both are on unless switched off here.
     pub no_gamemode: bool,
     pub no_crash_log: bool,
@@ -78,6 +81,7 @@ static EMPTY: Entry = Entry {
     prerelease: false,
     launch: BTreeMap::new(),
     custom: BTreeMap::new(),
+    skip_intro: false,
     no_gamemode: false,
     no_crash_log: false,
 };

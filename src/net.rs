@@ -36,6 +36,14 @@ pub fn agent() -> ureq::Agent {
         .into()
 }
 
+/// Whether GitHub refused because the repository is blocked for legal reasons.
+pub fn blocked(error: &anyhow::Error) -> bool {
+    matches!(
+        error.downcast_ref::<ureq::Error>(),
+        Some(ureq::Error::StatusCode(451))
+    )
+}
+
 /// The releases of `repo`, newest first, that have an asset `wanted` accepts.
 pub fn releases(repo: &str, wanted: fn(&str) -> bool) -> Result<Vec<Asset>> {
     let url = format!("https://api.github.com/repos/{repo}/releases?per_page=30");

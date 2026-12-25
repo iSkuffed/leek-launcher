@@ -31,7 +31,6 @@ use glyphs::Prompt;
 use launcher::{
     ABOUT, SUBTITLE,
     config::{self, Config},
-    net::Asset,
     runtime::{Runtime, Vars, larp::env},
 };
 use pad::{Mode, Nav, Pad};
@@ -96,6 +95,7 @@ enum Action {
     /// The editor for one variable's text value.
     Var(String),
     VodkaResolution,
+    IntroMovies,
     GameMode,
     CrashLog,
     Install(install::Row),
@@ -135,7 +135,7 @@ enum PickFor {
 
 /// What background threads send back.
 enum Done {
-    Releases(Runtime, Result<(Vec<Asset>, Vec<Asset>), String>),
+    Releases(Runtime, Result<install::Lists, String>),
     Installed(Result<PathBuf, String>),
     Vise(Result<String, String>),
     Picked(PickFor, Option<PathBuf>),
@@ -400,9 +400,12 @@ impl App {
         }
         if page == Page::Install {
             self.builds = self.config.runtime.detect(&config::home());
+        }
+        // the Play page shows the newest release's notes
+        if page == Page::Install || page == Page::Play {
             self.fetch_releases(false);
         }
-        // the Play page shows PortWatch's news too
+        // and PortWatch's news too
         if page == Page::PortWatch || page == Page::Play {
             self.fetch_watch();
         }
@@ -639,6 +642,11 @@ impl App {
                 self.save_config();
             }
             Action::Var(_) => {}
+            Action::IntroMovies => {
+                let entry = self.config.entry_mut();
+                entry.skip_intro = !matches!(event, Event::Reset) && !entry.skip_intro;
+                self.save_config();
+            }
             Action::GameMode if matches!(event, Event::Reset) => self.reset_wrapper(false),
             Action::CrashLog if matches!(event, Event::Reset) => self.reset_wrapper(true),
             Action::GameMode => self.toggle_wrapper(false),
@@ -1819,6 +1827,7 @@ fn locked(action: &Action) -> bool {
         | Action::Launch(_)
         | Action::Custom
         | Action::Var(_)
+        | Action::IntroMovies
         | Action::GameMode
         | Action::CrashLog => true,
         Action::Install(row) => {

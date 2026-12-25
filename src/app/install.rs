@@ -1,10 +1,10 @@
 //! Install: find or download LARP, point at the game, add VISE.
 
-use super::{Action, App, Done, Job, MenuRow, PickFor, confirm::Sure, short};
 use super::neon::Neon;
+use super::{Action, App, Done, Job, MenuRow, PickFor, confirm::Sure, short};
 use crate::style::{self, Control, Event};
-use launcher::config::PlayLogo;
 use anyhow::Context as _;
+use launcher::config::PlayLogo;
 use launcher::{
     net::Asset,
     runtime::{
@@ -56,8 +56,13 @@ pub(super) enum Install {
         vise: Vec<Asset>,
         /// From the cache, with GitHub still to be asked.
         check: bool,
+        /// GitHub has blocked the runtime's repository.
+        blocked: bool,
     },
 }
+
+/// The runtime's releases, VISE's, and whether GitHub blocks the runtime's.
+pub(super) type Lists = (Vec<Asset>, Vec<Asset>, bool);
 
 fn cache_file(state: &Path, runtime: Runtime) -> PathBuf {
     state.join(format!("releases-{}.json", runtime.name().to_lowercase()))
@@ -73,15 +78,17 @@ impl Install {
                 larp,
                 vise,
                 check: true,
+                blocked: false,
             })
     }
 
-    pub(super) fn fetched(&mut self, result: Result<(Vec<Asset>, Vec<Asset>), String>) {
+    pub(super) fn fetched(&mut self, result: Result<Lists, String>) {
         *self = match result {
-            Ok((larp, vise)) => Install::Known {
+            Ok((larp, vise, blocked)) => Install::Known {
                 larp,
                 vise,
                 check: false,
+                blocked,
             },
             // offline or rate limited: the cached lists are better than none
             Err(_) if matches!(self, Install::Known { .. }) => return,
@@ -109,6 +116,10 @@ impl Install {
         matches!(self, Install::Failed(_))
     }
 
+    pub(super) fn blocked(&self) -> bool {
+        matches!(self, Install::Known { blocked: true, .. })
+    }
+
     pub(super) fn vise(&self) -> Option<&Asset> {
         match self {
             Install::Known { vise, .. } => pick(vise, false),
@@ -120,6 +131,7 @@ impl Install {
         match self {
             Install::NotAsked | Install::Asking => "asking GitHub…".to_owned(),
             Install::Failed(_) => "GitHub did not answer".to_owned(),
+            Install::Known { blocked: true, .. } => "Blocked On GitHub".to_owned(),
             Install::Known { .. } => "none found".to_owned(),
         }
     }
@@ -132,12 +144,17 @@ impl App {
             Install::Failed(_) if again => self.install = Install::Asking,
             // what is shown stays until the answer is in
             Install::Known { check, .. } if *check => *check = false,
+            Install::Known { blocked, .. } if *blocked && again => self.install = Install::Asking,
             _ => return,
         }
         let runtime = self.config.runtime;
         let cache = cache_file(&self.paths.state, runtime);
         self.background(move || {
-            let lists = runtime.releases().and_then(|own| {
+            let own = runtime.releases();
+            let blocked = own.as_ref().is_err_and(launcher::net::blocked);
+            // VISE has its own repository, so a blocked runtime does not stop it
+            let own = if blocked { Ok(Vec::new()) } else { own };
+            let lists = own.and_then(|own| {
                 let vise = match runtime {
                     Runtime::Larp => vise::releases()?,
                     Runtime::Vodka => Vec::new(),
@@ -151,7 +168,12 @@ impl App {
                 let _ = cache.parent().map(std::fs::create_dir_all);
                 let _ = std::fs::write(&cache, json);
             }
-            Done::Releases(runtime, lists.map_err(|e| format!("{e:#}")))
+            Done::Releases(
+                runtime,
+                lists
+                    .map(|(own, vise)| (own, vise, blocked))
+                    .map_err(|e| format!("{e:#}")),
+            )
         });
     }
 
@@ -278,7 +300,10 @@ impl App {
     /// Whether the runtime in use is already the release the Download row fetches.
     fn download_current(&self) -> bool {
         let entry = self.config.entry();
-        let usable = entry.dir.as_deref().is_some_and(|d| self.config.runtime.is_dir(d));
+        let usable = entry
+            .dir
+            .as_deref()
+            .is_some_and(|d| self.config.runtime.is_dir(d));
         let release = self.install.larp(entry.prerelease).map(|a| a.tag.as_str());
         up_to_date(entry.dir.as_deref(), usable, &self.install_root(), release)
             || self.installed_is(release)
@@ -352,7 +377,13 @@ impl App {
                     .map_or("Not Set".to_owned(), short),
                 "CHOOSE",
             ),
-            &format!("Already have {name}? Choose the folder that holds {holds}. Otherwise download it below."),
+            &if self.install.blocked() {
+                format!("Choose the folder that holds {holds}.")
+            } else {
+                format!(
+                    "Already have {name}? Choose the folder that holds {holds}. Otherwise download it below."
+                )
+            },
         );
         if self.config.entry().dir.is_some() && !has_dir {
             larp.flag = true;
@@ -389,7 +420,9 @@ impl App {
             Row::Channel,
             "Release channel",
             Control::Pick(format!("{channel} ({version})")),
-            &format!("Latest is {name}'s stable release. Pre-release is the newest test build: newer fixes, less tested."),
+            &format!(
+                "Latest is {name}'s stable release. Pre-release is the newest test build: newer fixes, less tested."
+            ),
         );
 
         let folder = row(
@@ -414,7 +447,13 @@ impl App {
             (None, Some(asset)) => {
                 let size = format!("{} MB", asset.size / 1_000_000);
                 match self.installed_version() {
-                    Some(have) => button(format!("{asset_tag} available, you have {have}, {size}", asset_tag = asset.tag), "UPDATE"),
+                    Some(have) => button(
+                        format!(
+                            "{asset_tag} available, you have {have}, {size}",
+                            asset_tag = asset.tag
+                        ),
+                        "UPDATE",
+                    ),
                     None => button(size, "DOWNLOAD"),
                 }
             }
@@ -433,6 +472,18 @@ impl App {
         if let Install::Failed(error) = &self.install {
             download.flag = true;
             download.warning = Some(error.clone());
+        } else if self.install.blocked() {
+            download.flag = true;
+            download.warning = Some(if vodka {
+                format!(
+                    "{}. {} {}",
+                    vodka::DISCONTINUED,
+                    vodka::DISCONTINUED_WHY,
+                    vodka::DISCONTINUED_HERE
+                )
+            } else {
+                super::play::blocked_on_github(name)
+            });
         } else if current && self.job.is_none() {
             download.warning = Some(ALREADY_CURRENT.to_owned());
         }
@@ -797,6 +848,12 @@ mod release_cache {
         assert!(matches!(install, Install::Known { check: true, .. }));
         install.fetched(Err("offline".to_owned()));
         assert_eq!(install.newest().unwrap().tag, "v1");
+
+        // a blocked repository is an answer: nothing is offered from the cache
+        let vise = install.newest().unwrap().clone();
+        install.fetched(Ok((Vec::new(), vec![vise], true)));
+        assert!(install.blocked() && install.vise().is_some());
+        assert_eq!(install.newest().unwrap_err(), "Blocked On GitHub");
     }
 }
 
@@ -815,8 +872,18 @@ mod greyed {
         assert!(up_to_date(Some(&at.join("larp-linux")), true, root, latest));
         // an older release, another place, or a folder that was changed by hand
         assert!(!up_to_date(Some(&root.join("v0")), true, root, latest));
-        assert!(!up_to_date(Some(Path::new("/home/me/larp")), true, root, latest));
-        assert!(!up_to_date(Some(&at.join("a").join("b")), true, root, latest));
+        assert!(!up_to_date(
+            Some(Path::new("/home/me/larp")),
+            true,
+            root,
+            latest
+        ));
+        assert!(!up_to_date(
+            Some(&at.join("a").join("b")),
+            true,
+            root,
+            latest
+        ));
         // a name that only starts like the release
         assert!(!up_to_date(Some(&root.join("v10")), true, root, latest));
     }
