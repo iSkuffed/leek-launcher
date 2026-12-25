@@ -986,7 +986,7 @@ impl App {
             "sidebar-drag",
         );
         for (n, (page, icon, label)) in PAGES.into_iter().enumerate() {
-            let rect = Rect::from_min_size(pos2(area.left(), y), vec2(area.width(), 42.0));
+            let rect = Rect::from_min_size(pos2(area.left(), y), vec2(area.width(), 37.0));
             let response = ui.interact(rect, ui.id().with(label), Sense::click());
             let painter = ui.painter();
             let current = self.page == page;
@@ -1029,7 +1029,7 @@ impl App {
             {
                 self.go(page);
             }
-            y += 44.0;
+            y += 39.0;
         }
         let version = concat!("v", env!("CARGO_PKG_VERSION"), " · GPL-3.0");
         // "own team" wraps together, so no word is left on a line by itself
