@@ -102,7 +102,7 @@ credited to each and kept apart, since each scores differently.
 **Vodka** (Linux) can be picked in the sidebar instead: the
 launcher uses the Vodka folder you choose and keeps its saves, settings and Proton
 prefix in `~/.local/share/leek-launcher/vodka-data/`, so a Vodka set up by hand
-is not written to. It has no VISE or Controls page yet.
+is not written to. It has no VISE.
 
 ## Run reports
 
