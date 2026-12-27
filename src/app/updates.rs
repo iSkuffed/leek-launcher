@@ -98,12 +98,12 @@ impl App {
     fn install_update(&mut self) {
         let wake = self.wake();
         let updates = &mut self.updates;
-        let (Some(release), Some(target)) = (updates.available.clone(), update::target()) else {
+        let (Some(release), Some(way)) = (updates.available.clone(), update::way()) else {
             return;
         };
         updates.installing = true;
         updates.status = "Starting the download…".into();
-        update::install(release, target, updates.tx.clone(), wake);
+        update::install(release, way.clone(), updates.tx.clone(), wake);
     }
 
     /// A small card in the bottom corner, above the hints, while a newer
@@ -131,19 +131,23 @@ impl App {
                 Frame::popup(ui.style()).show(ui, |ui| {
                     ui.set_max_width(300.0);
                     ui.label(RichText::new(title).font(style::head(22.0)));
-                    if let Some(status) = &status {
+                    let status = status.as_deref().or_else(|| {
+                        update::way().is_none().then_some(
+                            "This copy cannot update itself: it is a development build, or this system does not allow it.",
+                        )
+                    });
+                    if let Some(status) = status {
                         ui.add(egui::Label::new(RichText::new(status).color(style::DIM)).wrap());
                     }
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
                         if installed {
                             restart = ui.button("Restart now").clicked();
-                        } else if update::target().is_some() {
+                        } else if update::way().is_some() {
                             install = ui
                                 .add_enabled(!installing, egui::Button::new("Install"))
                                 .clicked();
                         } else {
-                            // a package or a build folder: nothing to swap
                             ui.hyperlink_to("Download Page", &page);
                         }
                         later = ui.button("Later").clicked();

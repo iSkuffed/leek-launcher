@@ -3,7 +3,7 @@
 set -eu
 export CARGO_HOME=/work/cargo CARGO_TARGET_DIR=/work/target
 cd /src
-# the launcher then only says that a new version is out
+# the launcher then updates by installing the new package, see src/update.rs
 LEEK_LAUNCHER_PACKAGED=package cargo build --release --locked
 
 stage=/work/deb-rpm

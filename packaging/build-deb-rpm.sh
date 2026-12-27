@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds dist/leek-launcher-<version>-x86_64.deb and .rpm in the AppImage's
 # Ubuntu 22.04 container, so both run wherever glibc is 2.35 or newer. Needs
-# podman. The binary is not the AppImage's: it leaves updating to the package
+# podman. The binary is not the AppImage's: it updates through the package
 # manager (LEEK_LAUNCHER_PACKAGED, see src/update.rs). It shares the AppImage's
 # cargo cache and target folder, so the crates are compiled once; cargo
 # rebuilds only the launcher itself when the variable changes.

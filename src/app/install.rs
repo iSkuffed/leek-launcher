@@ -591,10 +591,10 @@ impl App {
             Row::UpdateCheck,
             "Launcher Updates",
             button(format!("v{}", env!("CARGO_PKG_VERSION")), "CHECK NOW"),
-            if update::PACKAGED.is_some() {
-                "Asks the launcher's own site for a newer version. This copy came as a package, so a notice links to the new package for you to install."
-            } else {
-                "Asks the launcher's own site for a newer version. An update is installed only when you press Install, and only if its signature checks out."
+            match update::way() {
+                None => "Asks the launcher's own site for a newer version. This copy cannot update itself, so a notice links to the download page.",
+                Some(way) if way.asks_password() => "Asks the launcher's own site for a newer version. An update is installed only when you press Install, and only if its signature checks out. Your system asks for your password first.",
+                Some(_) => "Asks the launcher's own site for a newer version. An update is installed only when you press Install, and only if its signature checks out.",
             },
         );
         check.footnote = self.updates.status.clone();

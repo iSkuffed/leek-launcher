@@ -29,7 +29,7 @@ build-options:
     - --share=network
   env:
     CARGO_HOME: /run/build/leek-launcher/cargo
-    # the launcher then only says that a new version is out
+    # the launcher then updates with flatpak install, see src/update.rs
     LEEK_LAUNCHER_PACKAGED: flatpak
 
 modules:

@@ -181,12 +181,15 @@ without leaving anyone behind:
 Versions 0.9.1 and older read GitHub's latest release of `iSkuffed/leek-launcher`
 instead, so that one has to hold the same files, Windows ones included.
 
-To replace itself the launcher must run as an AppImage (or on Windows), and the
-release must hold:
+Press Install on the update notice and the launcher installs the new version
+itself, after checking its signature. The AppImage and the Windows version swap
+their own file. The .deb, .rpm and Flatpak install the new package (from
+0.9.3 on), and the system may ask for a password. A build folder, and
+the .rpm on an image-based system such as Bazzite, only link to the download
+page. For all of them a release must hold:
 
-- `leek-launcher-<version>-x86_64.AppImage`
-- `SHA256SUMS` listing it, and the `.deb` and `.rpm` below, so that one
-  signature covers every Linux download
+- `leek-launcher-<version>-x86_64.AppImage`, `.deb`, `.rpm` and `.flatpak`
+- `SHA256SUMS` listing them, so that one signature covers every Linux download
 - `SHA256SUMS.minisig`, signed with the key matching `PUBLIC_KEY` in
   `src/update.rs`
 
@@ -204,8 +207,8 @@ Each puts its files in `dist/`. Build folders go in `target/packaging/`, or in
 - The **.deb** and **.rpm** are built in the same Ubuntu 22.04 container (with
   [nfpm](https://nfpm.goreleaser.com/)), so they run on Ubuntu 22.04, Debian 12,
   Fedora and anything newer. The binary is a second build of the AppImage's:
-  `LEEK_LAUNCHER_PACKAGED` stops the launcher from replacing itself: it says when a
-  new version is out and links to the download page. They need ALSA, and recommend `umu-launcher`
+  `LEEK_LAUNCHER_PACKAGED` makes the launcher update by installing the new package
+  instead of swapping its own file. They need ALSA, and recommend `umu-launcher`
   (Proton is the user's). Install them from a terminal:
 
       sudo apt install ./leek-launcher-<version>-x86_64.deb
@@ -218,7 +221,7 @@ Each puts its files in `dist/`. Build folders go in `target/packaging/`, or in
 - The **Flatpak** runs the game's scripts on the host (`flatpak-spawn --host`,
   see `src/host.rs`), so Proton and `umu-launcher` are the host's. It shares
   `~/.config/leek-launcher/` with the other builds, can see the whole file
-  system, and says when a new version is out without installing it itself.
+  system, and updates itself with `flatpak install` on the host.
 
 ## Windows
 

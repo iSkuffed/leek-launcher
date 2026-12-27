@@ -3,14 +3,18 @@
 //! a download only goes in once that signature and then the file's checksum
 //! both match. Ported from Skratch's `src/update.rs`.
 
+#[cfg(not(windows))]
+use crate::host;
 use crate::{ID, NAME, net};
 use anyhow::{Context, Result, anyhow, ensure};
 use minisign_verify::{PublicKey, Signature};
+#[cfg(not(windows))]
+use std::process::Stdio;
 use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
-    sync::{Arc, Mutex, mpsc::Sender},
+    sync::{Arc, LazyLock, Mutex, mpsc::Sender},
     thread,
 };
 
@@ -25,15 +29,10 @@ const SUMS: &str = if cfg!(windows) {
 } else {
     "SHA256SUMS"
 };
-/// The release file an update is taken from ends with this.
-const ASSET_END: &str = if cfg!(windows) {
-    "windows-x86_64.zip"
-} else {
-    "x86_64.AppImage"
-};
 
-/// Set at build time by a package to the name of whatever updates the launcher
-/// there; such a build is told of a new version but never replaces itself.
+/// Set at build time by a package ("package" for .deb and .rpm, or "flatpak").
+/// Such a build is updated by installing the new package, never by swapping
+/// its own file.
 pub const PACKAGED: Option<&str> = option_env!("LEEK_LAUNCHER_PACKAGED");
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,22 +58,104 @@ pub enum Msg {
     Failed(String),
 }
 
-/// The file this copy runs from, when an update can replace it: the AppImage
-/// on Linux, the exe on Windows. A Linux build run from cargo, or one a package
-/// manager installed, has none, so it can only point at the release page.
-pub fn target() -> Option<PathBuf> {
-    if !cfg!(target_arch = "x86_64") || PACKAGED.is_some() {
-        return None; // the only builds released; packages update themselves
-    }
-    #[cfg(windows)]
-    let path = std::env::current_exe().ok();
+/// How an update gets installed over this copy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Way {
+    /// Put the new file in place of this one: the AppImage, or the Windows exe.
+    Swap(PathBuf),
+    /// Install the new package with the system's package manager, as root.
     #[cfg(not(windows))]
-    let path = own_appimage(
+    Deb,
+    #[cfg(not(windows))]
+    Rpm,
+    /// Install the new Flatpak bundle over this one, for this user or everyone.
+    #[cfg(not(windows))]
+    Flatpak { user: bool },
+}
+
+impl Way {
+    /// The release file an update is taken from ends with this.
+    fn asset_end(&self) -> &'static str {
+        match self {
+            Way::Swap(_) if cfg!(windows) => "windows-x86_64.zip",
+            Way::Swap(_) => "x86_64.AppImage",
+            #[cfg(not(windows))]
+            Way::Deb => "x86_64.deb",
+            #[cfg(not(windows))]
+            Way::Rpm => "x86_64.rpm",
+            #[cfg(not(windows))]
+            Way::Flatpak { .. } => "x86_64.flatpak",
+        }
+    }
+
+    /// Whether the system asks for a password before it installs.
+    pub fn asks_password(&self) -> bool {
+        #[cfg(not(windows))]
+        return matches!(self, Way::Deb | Way::Rpm | Way::Flatpak { user: false });
+        #[cfg(windows)]
+        false
+    }
+}
+
+/// How this copy can be updated, looked up once since the notice asks on every
+/// frame. `None` for a build folder, or a package this project did not make:
+/// those can only be pointed at the download page.
+pub fn way() -> Option<&'static Way> {
+    static WAY: LazyLock<Option<Way>> = LazyLock::new(find_way);
+    WAY.as_ref()
+}
+
+fn find_way() -> Option<Way> {
+    if !cfg!(target_arch = "x86_64") {
+        return None; // the only builds released
+    }
+    let exe = std::env::current_exe().ok();
+    #[cfg(not(windows))]
+    match PACKAGED {
+        None => {}
+        Some("flatpak") => return flatpak_way(&fs::read_to_string("/.flatpak-info").ok()?),
+        Some(_) => return package_way(&exe?),
+    }
+    #[cfg(not(windows))]
+    let exe = own_appimage(
         std::env::var_os("APPIMAGE").map(PathBuf::from),
         std::env::var_os("APPDIR").map(PathBuf::from),
-        std::env::current_exe().ok(),
+        exe,
     );
-    path.filter(|path| path.is_file() && replaceable(path))
+    exe.filter(|path| path.is_file() && replaceable(path))
+        .map(Way::Swap)
+}
+
+/// Which package manager put `exe` there as our package. A system that boots
+/// from an image (Bazzite, Silverblue) cannot take a package while it runs.
+#[cfg(not(windows))]
+fn package_way(exe: &Path) -> Option<Way> {
+    if Path::new("/run/ostree-booted").exists() || !host::host_has("pkexec") {
+        return None;
+    }
+    let owner = |program: &str, args: &[&str]| {
+        let out = Command::new(program).args(args).arg(exe).output().ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    if owner("dpkg-query", &["-S"]).is_some_and(|o| o.split(':').next() == Some(ID)) {
+        return Some(Way::Deb);
+    }
+    (owner("rpm", &["-qf", "--queryformat", "%{NAME}"])? == ID).then_some(Way::Rpm)
+}
+
+/// Where this Flatpak is installed, from the sandbox's `/.flatpak-info`.
+#[cfg(not(windows))]
+fn flatpak_way(info: &str) -> Option<Way> {
+    let path = info.lines().find_map(|l| l.strip_prefix("app-path="))?;
+    if path.starts_with("/var/lib/flatpak/") {
+        Some(Way::Flatpak { user: false })
+    } else {
+        Path::new(path)
+            .starts_with(crate::config::home())
+            .then_some(Way::Flatpak { user: true })
+    }
 }
 
 /// The installer puts the exe in the user's own folder.
@@ -120,25 +201,20 @@ pub fn check(tx: Sender<Msg>, wake: Arc<dyn Fn() + Send + Sync>) {
     });
 }
 
-/// Downloads `release` and puts it in place of `target` on a background thread.
+/// Downloads `release` and installs it the given `way` on a background thread.
 /// The running copy carries on as it is until it closes, and the new one is
 /// then started (see `relaunch_if_asked`).
-pub fn install(
-    release: Release,
-    target: PathBuf,
-    tx: Sender<Msg>,
-    wake: Arc<dyn Fn() + Send + Sync>,
-) {
+pub fn install(release: Release, way: Way, tx: Sender<Msg>, wake: Arc<dyn Fn() + Send + Sync>) {
     thread::spawn(move || {
         let send = |msg: Msg| {
             let _ = tx.send(msg);
             wake();
         };
         let mut log = |line: String| send(Msg::Log(line));
-        match fetch_and_swap(&release, &target, &mut log) {
+        match fetch_and_install(&release, &way, &mut log) {
             Ok(()) => {
                 if let Ok(mut relaunch) = RELAUNCH.lock() {
-                    *relaunch = Some(target);
+                    *relaunch = Some(way);
                 }
                 send(Msg::Installed);
             }
@@ -147,7 +223,10 @@ pub fn install(
     });
 }
 
-static RELAUNCH: Mutex<Option<PathBuf>> = Mutex::new(None);
+#[cfg(not(windows))]
+const FLATPAK_APP: &str = "io.github.iSkuffed.LeekLauncher";
+
+static RELAUNCH: Mutex<Option<Way>> = Mutex::new(None);
 
 /// Removes the exe an update moved aside; Windows could not delete it while it
 /// ran.
@@ -161,9 +240,30 @@ pub fn tidy() {
 /// Called last thing in `main`, once the window has closed: starts the new
 /// copy if an update was installed.
 pub fn relaunch_if_asked() {
-    let program = RELAUNCH.lock().ok().and_then(|mut slot| slot.take());
-    if let Some(program) = program {
-        let _ = Command::new(program).spawn();
+    let Some(way) = RELAUNCH.lock().ok().and_then(|mut slot| slot.take()) else {
+        return;
+    };
+    match way {
+        Way::Swap(program) => {
+            let _ = Command::new(program).spawn();
+        }
+        // where our packages put it; the running file's own path now says
+        // "(deleted)"
+        #[cfg(not(windows))]
+        Way::Deb | Way::Rpm => {
+            let _ = Command::new("/usr/bin/leek-launcher").spawn();
+        }
+        // the sandbox ends with this process, so wait until the host has
+        // taken over the start
+        #[cfg(not(windows))]
+        Way::Flatpak { .. } => {
+            let _ = host::command("setsid", &[])
+                .args(["-f", "flatpak", "run", FLATPAK_APP])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
     }
 }
 
@@ -243,17 +343,31 @@ fn expected_hash(sums: &str, name: &str) -> Option<String> {
     })
 }
 
-fn fetch_and_swap(release: &Release, target: &Path, log: &mut dyn FnMut(String)) -> Result<()> {
-    let name = format!("{ID}-{}-{ASSET_END}", release.version);
+fn fetch_and_install(release: &Release, way: &Way, log: &mut dyn FnMut(String)) -> Result<()> {
+    let name = format!("{ID}-{}-{}", release.version, way.asset_end());
     log("Checking the release signature...".to_owned());
     let sums = fetch_text(release.url(SUMS)?)?;
     let signature = fetch_text(release.url(&format!("{SUMS}.minisig"))?)?;
     verify(&sums, &signature)?;
     let want =
         expected_hash(&sums, &name).with_context(|| format!("no checksum listed for {name}"))?;
-    // next to the target, so the final rename never crosses file systems
-    let dir = target.parent().context("the program has no folder")?;
-    let part = dir.join(format!(".{ID}-update.part"));
+    let part = match way {
+        // next to the target, so the final rename never crosses file systems
+        Way::Swap(target) => target
+            .parent()
+            .context("the program has no folder")?
+            .join(format!(".{ID}-update.part")),
+        // package managers go by the file's ending; Flatpak's cache folder has
+        // the same path outside the sandbox
+        #[cfg(not(windows))]
+        _ => {
+            let dir = std::env::var_os("XDG_CACHE_HOME")
+                .map_or_else(|| crate::config::home().join(".cache"), PathBuf::from)
+                .join(ID);
+            fs::create_dir_all(&dir).with_context(|| format!("create {}", dir.display()))?;
+            dir.join(&name)
+        }
+    };
     let result = (|| {
         let mut shown = 0;
         let got = net::fetch(release.url(&name)?, &part, &mut |done| {
@@ -262,12 +376,82 @@ fn fetch_and_swap(release: &Release, target: &Path, log: &mut dyn FnMut(String))
                 log(format!("Downloading {NAME}: {} MB", done / 1_000_000));
             }
         })
-        .with_context(|| format!("download into {}", dir.display()))?;
+        .with_context(|| format!("download to {}", part.display()))?;
         ensure!(got == want, "the download failed its checksum");
-        swap(&part, target)
+        match way {
+            Way::Swap(target) => swap(&part, target),
+            #[cfg(not(windows))]
+            _ => {
+                log(if way.asks_password() {
+                    "Installing. Your system may ask for your password.".to_owned()
+                } else {
+                    "Installing...".to_owned()
+                });
+                run_installer(&mut installer(way, &part, &want))
+            }
+        }
     })();
     let _ = fs::remove_file(&part);
     result
+}
+
+/// Run as root with the package and its SHA-256. The package is copied where
+/// only root can write and checked again there, so nothing can change it
+/// between the check and the install.
+#[cfg(not(windows))]
+const AS_ROOT: &str = r#"set -eu
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+chmod 755 "$dir"
+file="$dir/${1##*/}"
+cp -- "$1" "$file"
+echo "$2  $file" | sha256sum --check --quiet
+case "$file" in
+*.deb) DEBIAN_FRONTEND=noninteractive apt-get install -y "$file" ;;
+*) if command -v dnf >/dev/null; then dnf install -y "$file"
+   elif command -v zypper >/dev/null; then zypper --non-interactive install --allow-unsigned-rpm "$file"
+   else rpm -U "$file"; fi ;;
+esac
+"#;
+
+#[cfg(not(windows))]
+fn installer(way: &Way, file: &Path, sha256: &str) -> Command {
+    if let Way::Flatpak { user } = way {
+        let mut command = host::command("flatpak", &[]);
+        command
+            .args(["install", if *user { "--user" } else { "--system" }])
+            .args(["-y", "--noninteractive", "--bundle"])
+            .arg(file);
+        return command;
+    }
+    let mut command = Command::new("pkexec");
+    command
+        .args(["/bin/sh", "-c", AS_ROOT, "leek-launcher-update"])
+        .arg(file)
+        .arg(sha256);
+    command
+}
+
+#[cfg(not(windows))]
+fn run_installer(command: &mut Command) -> Result<()> {
+    let pkexec = command.get_program() == "pkexec";
+    let out = command
+        .stdin(Stdio::null())
+        .output()
+        .context("start the installer")?;
+    match out.status.code() {
+        Some(0) => Ok(()),
+        // pkexec's own answers: closed by the user, and not allowed
+        Some(126) if pkexec => Err(anyhow!(
+            "the password window was closed, nothing was changed"
+        )),
+        Some(127) if pkexec => Err(anyhow!("the system did not allow it, nothing was changed")),
+        _ => {
+            let text = String::from_utf8_lossy(&out.stderr);
+            let why = text.lines().rev().find(|l| !l.trim().is_empty());
+            Err(anyhow!("{}", why.unwrap_or("the installer gave no reason")))
+        }
+    }
 }
 
 /// Linux lets a running AppImage be renamed over; the old one stays mounted
@@ -351,14 +535,51 @@ mod tests {
         assert_eq!(own_appimage(None, None, p("/usr/bin/l")), None);
     }
 
-    /// A package's build (`LEEK_LAUNCHER_PACKAGED=deb`, rpm, flatpak) never
-    /// replaces its own file, whatever the environment says; run with the
-    /// variable set to see it: `LEEK_LAUNCHER_PACKAGED=package cargo test`.
+    /// A package's build never swaps its own file, and one that no package
+    /// manager owns (like this test) is left alone. Run with the variable set
+    /// to see it: `LEEK_LAUNCHER_PACKAGED=package cargo test`.
     #[test]
-    fn a_packaged_build_leaves_updating_to_its_package_manager() {
+    fn a_packaged_build_no_package_manager_knows_is_left_alone() {
         if PACKAGED.is_some() {
-            assert_eq!(target(), None);
+            assert_eq!(find_way(), None);
         }
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_flatpak_is_updated_where_it_is_installed() {
+        let home = crate::config::home();
+        let user = format!(
+            "[Instance]\napp-path={}/.local/share/flatpak/app/x",
+            home.display()
+        );
+        assert_eq!(flatpak_way(&user), Some(Way::Flatpak { user: true }));
+        assert_eq!(
+            flatpak_way("[Instance]\napp-path=/var/lib/flatpak/app/x"),
+            Some(Way::Flatpak { user: false })
+        );
+        assert_eq!(
+            flatpak_way("[Instance]\napp-path=/mnt/games/flatpak/app/x"),
+            None
+        );
+    }
+
+    /// The root script stops before any package manager when the file is not
+    /// the one that was checked.
+    #[cfg(not(windows))]
+    #[test]
+    fn a_package_changed_after_its_check_is_not_installed() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("x.deb");
+        fs::write(&file, "changed").unwrap();
+        let out = Command::new("sh")
+            .args(["-c", AS_ROOT, "test"])
+            .arg(&file)
+            .arg("0".repeat(64))
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("did NOT match"));
     }
 
     #[cfg(not(windows))]
@@ -423,7 +644,13 @@ UQ57HpBjmw6N4P1454f9kfMdNaGCufZfe0wE9mVKXKwpm8EtyzsMPEwRpXYGHOII3Udi+ngm4aFVFGeT
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("launcher.exe");
         fs::write(&target, "old").unwrap();
-        fetch_and_swap(&release, &target, &mut |_| {}).unwrap();
+        // a packaged build, with this test put where the package's program is,
+        // installs the real package
+        if PACKAGED.is_some() {
+            let way = find_way().expect("no package manager owns this program");
+            return fetch_and_install(&release, &way, &mut |line| println!("{line}")).unwrap();
+        }
+        fetch_and_install(&release, &Way::Swap(target.clone()), &mut |_| {}).unwrap();
         assert!(fs::metadata(&target).unwrap().len() > 1_000_000);
     }
 }
