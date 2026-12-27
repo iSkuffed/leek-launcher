@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://leek-launcher.leeklauncher.workers.dev/sitemap.xml

@@ -9,8 +9,8 @@ frame generation, frame cap, Proton version and every game setting from one wind
 It needs your own copy of the game. It downloads no game files and changes none.
 Not affiliated with Rockstar, Take-Two or any runtime project.
 
-**[Website and screenshots](https://iskuffed.github.io/leek-launcher/)** ·
-**[Download](https://github.com/iSkuffed/leek-launcher/releases)**
+**[Website and screenshots](https://leek-launcher.leeklauncher.workers.dev/)** ·
+**[Download](https://leek-launcher.leeklauncher.workers.dev/#downloads)**
 
 > **Vodka has been discontinued.** Its developer, SKUZA, announced on December 24,
 > 2026 that they are no longer developing, maintaining or distributing it, two days
@@ -23,8 +23,8 @@ Not affiliated with Rockstar, Take-Two or any runtime project.
 
 | Platform | Download | Status |
 |---|---|---|
-| Linux | AppImage or Flatpak from the [latest release](https://github.com/iSkuffed/leek-launcher/releases/latest) | Stable |
-| Windows, 64-bit | `leek-launcher-0.9.1-windows-x86_64-setup.exe` from the [Windows beta release](https://github.com/iSkuffed/leek-launcher/releases/tag/v0.9.1-windows-beta) | **Beta: needs testers.** It installs and opens, but few people have tried it. If you have Windows, please install it and [report what breaks](https://github.com/iSkuffed/leek-launcher/issues). |
+| Linux | AppImage or Flatpak from the [website](https://leek-launcher.leeklauncher.workers.dev/#downloads) | Stable |
+| Windows, 64-bit | The installer from the [website](https://leek-launcher.leeklauncher.workers.dev/#downloads) | **Beta: needs testers.** It installs and opens, but few people have tried it. If you have Windows, please install it and [report what breaks](https://github.com/iSkuffed/leek-launcher/issues). |
 
 ## Questions
 
@@ -170,9 +170,19 @@ where the launcher picks between them.
 
 ## Releases and self-update
 
-The launcher checks the latest release of `iSkuffed/leek-launcher`; with none it
-reports that it is up to date. To replace itself it must run as an AppImage and
-the release must hold:
+The launcher reads `https://leek-launcher.leeklauncher.workers.dev/latest.json`,
+which names the newest version, its files and the page to get it from. The site,
+that file and the downloads are published together, so the source can move
+without leaving anyone behind:
+
+    ./packaging/publish-site.sh          # builds dist/site and deploys it (Cloudflare Workers)
+    ./packaging/publish-site.sh --check  # builds and checks it only
+
+Versions 0.9.1 and older read GitHub's latest release of `iSkuffed/leek-launcher`
+instead, so that one has to hold the same files, Windows ones included.
+
+To replace itself the launcher must run as an AppImage (or on Windows), and the
+release must hold:
 
 - `leek-launcher-<version>-x86_64.AppImage`
 - `SHA256SUMS` listing it, and the `.deb` and `.rpm` below, so that one
@@ -194,8 +204,8 @@ Each puts its files in `dist/`. Build folders go in `target/packaging/`, or in
 - The **.deb** and **.rpm** are built in the same Ubuntu 22.04 container (with
   [nfpm](https://nfpm.goreleaser.com/)), so they run on Ubuntu 22.04, Debian 12,
   Fedora and anything newer. The binary is a second build of the AppImage's:
-  `LEEK_LAUNCHER_PACKAGED` turns off the launcher's own updater, so the package
-  manager does the updating. They need ALSA, and recommend `umu-launcher`
+  `LEEK_LAUNCHER_PACKAGED` stops the launcher from replacing itself: it says when a
+  new version is out and links to the download page. They need ALSA, and recommend `umu-launcher`
   (Proton is the user's). Install them from a terminal:
 
       sudo apt install ./leek-launcher-<version>-x86_64.deb
@@ -208,7 +218,7 @@ Each puts its files in `dist/`. Build folders go in `target/packaging/`, or in
 - The **Flatpak** runs the game's scripts on the host (`flatpak-spawn --host`,
   see `src/host.rs`), so Proton and `umu-launcher` are the host's. It shares
   `~/.config/leek-launcher/` with the other builds, can see the whole file
-  system, and leaves updating to Flatpak.
+  system, and says when a new version is out without installing it itself.
 
 ## Windows
 

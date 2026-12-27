@@ -52,8 +52,7 @@ impl App {
     pub(super) fn check_for_updates(&mut self) {
         let wake = self.wake();
         let updates = &mut self.updates;
-        if update::PACKAGED.is_some() || updates.checking || updates.installing || updates.installed
-        {
+        if updates.checking || updates.installing || updates.installed {
             return;
         }
         updates.checking = true;
@@ -144,8 +143,8 @@ impl App {
                                 .add_enabled(!installing, egui::Button::new("Install"))
                                 .clicked();
                         } else {
-                            // run from a build folder: nothing to swap
-                            ui.hyperlink_to("Release page", &page);
+                            // a package or a build folder: nothing to swap
+                            ui.hyperlink_to("Download Page", &page);
                         }
                         later = ui.button("Later").clicked();
                     });

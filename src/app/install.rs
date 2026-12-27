@@ -587,22 +587,24 @@ impl App {
         logo_row.footnote = format!("Default: {}.", default.name());
         logo_row.can_reset = logo != default;
         own.push(logo_row);
-        if update::PACKAGED.is_none() {
-            let mut check = row(
-                Row::UpdateCheck,
-                "Launcher updates",
-                button(format!("v{}", env!("CARGO_PKG_VERSION")), "CHECK NOW"),
-                "Asks GitHub for a newer launcher. An update is installed only when you press Install, and only if its signature checks out.",
-            );
-            check.footnote = self.updates.status.clone();
-            own.push(check);
-            own.push(row(
-                Row::UpdateOnStart,
-                "Check On Start",
-                Control::Pick(if self.config.update_check_off { "No" } else { "Yes" }.to_owned()),
-                "Each start, GitHub is asked whether a newer launcher is out; if one is, a small notice offers it.",
-            ));
-        }
+        let mut check = row(
+            Row::UpdateCheck,
+            "Launcher Updates",
+            button(format!("v{}", env!("CARGO_PKG_VERSION")), "CHECK NOW"),
+            if update::PACKAGED.is_some() {
+                "Asks the launcher's own site for a newer version. This copy came as a package, so a notice links to the new package for you to install."
+            } else {
+                "Asks the launcher's own site for a newer version. An update is installed only when you press Install, and only if its signature checks out."
+            },
+        );
+        check.footnote = self.updates.status.clone();
+        own.push(check);
+        own.push(row(
+            Row::UpdateOnStart,
+            "Check On Start",
+            Control::Pick(if self.config.update_check_off { "No" } else { "Yes" }.to_owned()),
+            "Each start, the launcher's own site is asked whether a newer version is out; if one is, a small notice offers it.",
+        ));
         rows.extend(own.into_iter().map(|mut row| {
             row.group = Some("Launcher Settings".to_owned());
             row

@@ -29,7 +29,7 @@ build-options:
     - --share=network
   env:
     CARGO_HOME: /run/build/leek-launcher/cargo
-    # turns the self-updater off: Flatpak does the updating
+    # the launcher then only says that a new version is out
     LEEK_LAUNCHER_PACKAGED: flatpak
 
 modules:

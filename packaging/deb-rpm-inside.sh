@@ -3,7 +3,7 @@
 set -eu
 export CARGO_HOME=/work/cargo CARGO_TARGET_DIR=/work/target
 cd /src
-# turns the self-updater off: the package manager does the updating
+# the launcher then only says that a new version is out
 LEEK_LAUNCHER_PACKAGED=package cargo build --release --locked
 
 stage=/work/deb-rpm

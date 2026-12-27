@@ -1,4 +1,4 @@
-//! The launcher updating itself from its GitHub releases, the way the author's
+//! The launcher updating itself from its own site, the way the author's
 //! Skratch does: the release's `SHA256SUMS` is signed with a minisign key, and
 //! a download only goes in once that signature and then the file's checksum
 //! both match. Ported from Skratch's `src/update.rs`.
@@ -14,8 +14,10 @@ use std::{
     thread,
 };
 
-/// Where the launcher's releases are.
-const REPO: &str = "iSkuffed/leek-launcher";
+/// What the newest release is: its version, page and files, in the shape of
+/// GitHub's release JSON. It is on the launcher's own site, so the code and the
+/// downloads can move without leaving anyone behind.
+const LATEST: &str = "https://leek-launcher.leeklauncher.workers.dev/latest.json";
 /// The public half of the key that signs `SHA256SUMS`.
 const PUBLIC_KEY: &str = "RWSpcZGwYdqKztk+a3RJcj0/No6dHOP74q1/j6NVGwxr8cAcjMihHFEf";
 const SUMS: &str = if cfg!(windows) {
@@ -31,14 +33,14 @@ const ASSET_END: &str = if cfg!(windows) {
 };
 
 /// Set at build time by a package to the name of whatever updates the launcher
-/// there; such a build never asks GitHub for a new version.
+/// there; such a build is told of a new version but never replaces itself.
 pub const PACKAGED: Option<&str> = option_env!("LEEK_LAUNCHER_PACKAGED");
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Release {
     /// Without the leading "v", like "0.2.0".
     pub version: String,
-    /// The release's page on GitHub.
+    /// The page to download the release from by hand.
     pub page: String,
     /// File name and download link of every file in the release.
     assets: Vec<(String, String)>,
@@ -47,9 +49,9 @@ pub struct Release {
 pub enum Msg {
     /// A newer release than this build is out.
     Available(Release),
-    /// This build is the newest, or there is no release at all.
+    /// This build is the newest.
     UpToDate,
-    /// GitHub could not be asked, or its answer not read.
+    /// The site could not be asked, or its answer not read.
     CheckFailed(String),
     Log(String),
     /// The new version is in place and starts once this one closes.
@@ -166,23 +168,8 @@ pub fn relaunch_if_asked() {
 }
 
 fn latest() -> Result<Option<Release>> {
-    let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
-    let mut response = match net::agent()
-        .get(&url)
-        .header("Accept", "application/vnd.github+json")
-        .call()
-    {
-        Ok(response) => response,
-        // no release yet, or no repository: nothing newer than this
-        Err(ureq::Error::StatusCode(404)) => return Ok(None),
-        Err(error) => return Err(error.into()),
-    };
-    let text = response
-        .body_mut()
-        .with_config()
-        .limit(4 * 1024 * 1024)
-        .read_to_string()?;
-    let release = parse(&text)?;
+    // a missing file is an error, not "up to date": that would hide a move
+    let release = parse(&fetch_text(LATEST)?)?;
     Ok(newer(&release.version, env!("CARGO_PKG_VERSION")).then_some(release))
 }
 
@@ -426,11 +413,17 @@ UQ57HpBjmw6N4P1454f9kfMdNaGCufZfe0wE9mVKXKwpm8EtyzsMPEwRpXYGHOII3Udi+ngm4aFVFGeT
         assert!(release.url("missing").is_err());
     }
 
-    /// Asks the real GitHub for a repository that is not there.
-    /// `cargo test -- --ignored`
+    /// Takes the published update for this system the way the launcher does,
+    /// signature, checksum and swap included. `cargo test -- --ignored`
     #[test]
     #[ignore = "network"]
-    fn a_missing_repository_reads_as_up_to_date() {
-        assert_eq!(latest().unwrap(), None);
+    fn the_published_update_installs() {
+        let release = parse(&fetch_text(LATEST).unwrap()).unwrap();
+        assert!(release.page.starts_with("https://"));
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("launcher.exe");
+        fs::write(&target, "old").unwrap();
+        fetch_and_swap(&release, &target, &mut |_| {}).unwrap();
+        assert!(fs::metadata(&target).unwrap().len() > 1_000_000);
     }
 }

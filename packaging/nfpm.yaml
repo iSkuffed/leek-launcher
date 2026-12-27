@@ -3,14 +3,14 @@
 name: leek-launcher
 arch: amd64
 version: ${VERSION}
-maintainer: iSkuffed <https://github.com/iSkuffed/leek-launcher>
+maintainer: iSkuffed <https://leek-launcher.leeklauncher.workers.dev/>
 description: |
   Unofficial GTA VI PC launcher
   Sets up and starts LARP and Vodka, the community GTA VI PC runtimes, with
   menus instead of settings files. It needs your own copy of the game, and
   Proton and umu-launcher to run it. Not affiliated with Rockstar or any
   runtime project.
-homepage: https://github.com/iSkuffed/leek-launcher
+homepage: https://leek-launcher.leeklauncher.workers.dev/
 license: GPL-3.0-or-later
 section: games
 
