@@ -78,6 +78,31 @@ fn without_note(text: &str) -> String {
     }
 }
 
+// Vodka used to log just build=..., then added version=... ahead of it.
+// Keep the build ID so two builds of the same version stay distinguishable.
+fn vodka_build(line: &str) -> Option<String> {
+    let (_, fields) = line.split_once("vodka build ")?;
+    let (version, id) = match fields.strip_prefix("version=") {
+        Some(fields) => {
+            let (version, id) = fields.split_once(" build=")?;
+            (version.trim_matches('"'), id)
+        }
+        None => ("", fields.strip_prefix("build=")?),
+    };
+    let id = match id.trim_start().strip_prefix('"') {
+        Some(quoted) => quoted.split_once('"')?.0,
+        None => id.split_whitespace().next()?,
+    };
+    if id.is_empty() {
+        return None;
+    }
+    Some(if version.is_empty() {
+        format!("Vodka {id}")
+    } else {
+        format!("Vodka {version} ({id})")
+    })
+}
+
 fn read_log(text: &str) -> Report {
     let mut report = Report::default();
     let (mut fps, mut slow, mut p99) = (Vec::new(), Vec::new(), None);
@@ -96,10 +121,10 @@ fn read_log(text: &str) -> Report {
             if report.build.is_empty() {
                 report.build = without_note(rest.trim());
             }
-        } else if let Some((_, rest)) = line.split_once("vodka build build=") {
-            if report.build.is_empty() {
-                report.build = format!("Vodka {}", rest.trim().trim_matches('"'));
-            }
+        } else if report.build.is_empty()
+            && let Some(build) = vodka_build(line)
+        {
+            report.build = build;
         } else if let Some(rest) = line.strip_prefix("launch ") {
             let vars = rest.split_once(';').map_or("", |(_, vars)| vars);
             launch = vars
@@ -246,7 +271,10 @@ pub fn import(state: &Path, logs: &[std::path::PathBuf]) -> std::io::Result<usiz
     let mut added = 0;
     for log in logs {
         let text = std::fs::read(log)?;
-        let text = String::from_utf8_lossy(&text);
+        let mut text = String::from_utf8_lossy(&text);
+        if text.contains('\x1b') {
+            text = crate::game::without_colors(&text).into();
+        }
         let mut stamps = text.lines().filter_map(stamp);
         let Some(started) = stamps.next() else {
             continue;
@@ -381,6 +409,36 @@ settings       Z:\\settings.ini: 3 of 115 options set: language=en, frame_rate=6
         assert_eq!(report.build, "Vodka abc123");
         assert_eq!(report.settings["language"], "en");
         assert_eq!(report.fps, Some(61.5));
+    }
+
+    #[test]
+    fn versioned_vodka_builds_keep_the_version_and_the_build_id() {
+        let report = read_log(
+            "INFO vodka: vodka build version=\"0.9.2\" build=\"abc123\" profile=\"test\"\n\
+             INFO vodka: vodka build build=\"later\"\n",
+        );
+        assert_eq!(report.build, "Vodka 0.9.2 (abc123)");
+        assert!(read_log("INFO vodka: vodka build failed").build.is_empty());
+    }
+
+    #[test]
+    fn importing_vodka_logs_reads_colored_fields_once() {
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path();
+        let log = dir.join("vodka.log");
+        std::fs::write(
+            &log,
+            "2026-12-14T19:12:11Z INFO vodka: vodka build \x1b[3mversion\x1b[0m=\"0.9.2\" \x1b[3mbuild\x1b[0m\x1b[2m=\x1b[0m\"abc123\"\n\
+             2026-12-14T19:12:16Z INFO larp_gpu: 57.0 fps, 2400 draws/frame\n",
+        )
+        .unwrap();
+        let logs = [log];
+        assert_eq!(import(dir, &logs).unwrap(), 1);
+        assert_eq!(import(dir, &logs).unwrap(), 0);
+        let runs = load(dir);
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].build, "Vodka 0.9.2 (abc123)");
+        assert_eq!((runs[0].fps, runs[0].seconds), (Some(57.0), 5));
     }
 
     #[test]
