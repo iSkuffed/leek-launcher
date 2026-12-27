@@ -1,3 +1,0 @@
-User-agent: *
-Allow: /
-Sitemap: https://iskuffed.github.io/leek-launcher/sitemap.xml
