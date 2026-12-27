@@ -361,41 +361,34 @@ mod tests {
         }
     }
 
+    fn check_distance_edit(value: &str) {
+        let lf = std::str::from_utf8(FIXTURE).unwrap().replace("\r\n", "\n");
+        let original = lf
+            .lines()
+            .find(|line| line.starts_with("object_detail_distance = "))
+            .unwrap();
+        let replacement = format!("object_detail_distance = {value}");
+        assert_ne!(original, replacement);
+
+        for input in [&lf, &lf.replace('\n', "\r\n")] {
+            let expected = input.replacen(original, &replacement, 1);
+            let out = set(input.as_bytes(), "object_detail_distance", value).unwrap();
+            assert_eq!(std::str::from_utf8(&out).unwrap(), expected);
+            assert_eq!(
+                item(&parse(&out).unwrap(), "object_detail_distance").value,
+                value
+            );
+        }
+    }
+
     #[test]
     fn changing_a_value_alters_exactly_one_line() {
-        let out = set(FIXTURE, "object_detail_distance", "1.5").unwrap();
-        let before: Vec<&[u8]> = FIXTURE.split(|&b| b == b'\n').collect();
-        let after: Vec<&[u8]> = out.split(|&b| b == b'\n').collect();
-        assert_eq!(before.len(), after.len());
-        let changed: Vec<&[u8]> = before
-            .iter()
-            .zip(&after)
-            .filter(|(a, b)| a != b)
-            .map(|(_, b)| *b)
-            .collect();
-        assert_eq!(changed, [b"object_detail_distance = 1.5".as_slice()]);
-        assert_eq!(
-            item(&parse(&out).unwrap(), "object_detail_distance").value,
-            "1.5"
-        );
+        check_distance_edit("1.5");
     }
 
     #[test]
     fn resetting_a_setting_changes_only_that_keys_value_bytes() {
-        let out = set(FIXTURE, "object_detail_distance", "default").unwrap();
-        let before: Vec<&[u8]> = FIXTURE.split(|&b| b == b'\n').collect();
-        let after: Vec<&[u8]> = out.split(|&b| b == b'\n').collect();
-        let changed: Vec<&[u8]> = before
-            .iter()
-            .zip(&after)
-            .filter(|(a, b)| a != b)
-            .map(|(_, b)| *b)
-            .collect();
-        assert_eq!(changed, [b"object_detail_distance = default".as_slice()]);
-        assert_eq!(
-            item(&parse(&out).unwrap(), "object_detail_distance").value,
-            "default"
-        );
+        check_distance_edit("default");
     }
 
     #[test]
