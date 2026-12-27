@@ -9,3 +9,4 @@
 ## Links
 - [Website](https://leek-launcher.leeklauncher.workers.dev/)
 - [Downloads](https://leek-launcher.leeklauncher.workers.dev/#downloads)
+- [Source code](https://github.com/iSkuffed/leek-launcher)

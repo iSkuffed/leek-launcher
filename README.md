@@ -172,8 +172,7 @@ where the launcher picks between them.
 
 The launcher reads `https://leek-launcher.leeklauncher.workers.dev/latest.json`,
 which names the newest version, its files and the page to get it from. The site,
-that file and the downloads are published together, so the source can move
-without leaving anyone behind:
+that file and the downloads are published together:
 
     ./packaging/publish-site.sh          # builds dist/site and deploys it (Cloudflare Workers)
     ./packaging/publish-site.sh --check  # builds and checks it only
